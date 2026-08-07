@@ -130,15 +130,6 @@ def test_unescaped_quote_terminates_string() -> None:
     ]
 
 
-def test_double_quoted_string_remains_unsupported() -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer('"hello"').tokenize()
-
-    assert error.value.character == '"'
-    assert error.value.line == 1
-    assert error.value.column == 1
-
-
 def test_existing_literals_outside_strings_are_unchanged() -> None:
     tokens = Lexer("500ms 92.5% 443 true #timeout").tokenize()
 

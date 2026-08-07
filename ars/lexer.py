@@ -21,13 +21,14 @@ class LexerError(Exception):
 class UnterminatedStringError(LexerError):
     """An opening string quote was not closed on its physical source line."""
 
-    def __init__(self, line: int, column: int) -> None:
-        self.character = "'"
+    def __init__(self, line: int, column: int, delimiter: str = "'") -> None:
+        self.character = delimiter
         self.line = line
         self.column = column
+        quote_name = "single-quoted" if delimiter == "'" else "double-quoted"
         Exception.__init__(
             self,
-            f"Unterminated single-quoted string at line {line}, column {column}",
+            f"Unterminated {quote_name} string at line {line}, column {column}",
         )
 
 
@@ -58,8 +59,8 @@ class Lexer:
                 tokens.append(self._consume_newline())
             elif character == "#":
                 tokens.append(self._consume_constant_identifier())
-            elif character == "'":
-                tokens.append(self._consume_single_quoted_string())
+            elif character in ("'", '"'):
+                tokens.append(self._consume_string(character))
             elif self._is_identifier_start(character):
                 tokens.append(self._consume_identifier())
             elif self._is_decimal_digit(character):
@@ -149,7 +150,7 @@ class Lexer:
 
         return self._source[start_index : self._index]
 
-    def _consume_single_quoted_string(self) -> Token:
+    def _consume_string(self, delimiter: str) -> Token:
         line = self._line
         column = self._column
 
@@ -158,15 +159,15 @@ class Lexer:
 
         while not self._at_end():
             character = self._peek()
-            if character == "'":
+            if character == delimiter:
                 value = self._source[content_start : self._index]
                 self._advance()
                 return Token(TokenType.STRING, value, line, column)
             if character in ("\n", "\r"):
-                raise UnterminatedStringError(line, column)
+                raise UnterminatedStringError(line, column, delimiter)
             self._advance()
 
-        raise UnterminatedStringError(line, column)
+        raise UnterminatedStringError(line, column, delimiter)
 
     def _consume_number(self) -> Token:
         start_index = self._index

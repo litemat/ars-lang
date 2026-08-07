@@ -1,31 +1,25 @@
-# TASK 008 — Lexer: single-quoted string literals
+# TASK 009 — Lexer: double-quoted string literals
 
 ## Goal
 
-Implement basic ARS single-quoted string literals.
-
-This milestone implements ONLY strings delimited by:
+Extend ARS string literal lexing to support double-quoted strings:
 
 ```ars
-'...'
+"hello"
+"ARS"
+"node1.example.com"
+""
 ```
 
-Examples:
+The lexer already supports single-quoted strings:
 
 ```ars
 'hello'
-'ARS'
-'node1.example.com'
-''
 ```
 
-Use the existing:
+This milestone adds ONLY double-quoted string delimiters and should reuse/generalize the existing string-scanning implementation.
 
-```text
-TokenType.STRING
-```
-
-Do not implement double-quoted strings, escape sequences, f-strings, interpolation, multiline strings, parser semantics, or runtime string operations.
+Do not implement escape sequences, f-strings, interpolation, multiline strings, parser semantics, or runtime string behavior.
 
 ---
 
@@ -36,10 +30,11 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant string/literal/lexer sections of `docs/specs/ARS_0.0.1.md`
+- relevant string/lexer sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
 - all existing lexer tests
+- especially the single-quoted string tests from the previous milestone
 
 Current implementation target remains:
 
@@ -47,74 +42,85 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Later specifications may be consulted only for architectural awareness.
-
-Do not implement later-version features.
+Do not implement features from later versions.
 
 ---
 
-# Existing lexer behavior
+# Existing behavior
 
 The lexer currently supports:
 
 - source traversal;
-- 1-based source positions;
-- horizontal whitespace;
+- 1-based positions;
+- whitespace;
 - LF / CRLF;
 - NEWLINE;
 - EOF;
 - `--` comments;
 - identifiers;
 - keywords;
-- true / false / null;
+- booleans/null;
 - constant identifiers;
-- integers;
-- decimal numbers;
-- duration literals;
-- percentage literals.
+- numbers;
+- durations;
+- percentages;
+- single-quoted strings.
 
 Preserve all existing behavior.
 
 ---
 
-# Basic syntax
+# Double-quoted string syntax
 
-A single-quoted string begins with:
+A double-quoted string starts with:
 
 ```text
-'
+"
 ```
 
-and ends at the next valid closing:
+and ends at the next:
 
 ```text
-'
+"
 ```
 
 Example:
 
 ```ars
-'hello'
+"hello"
 ```
 
-must produce exactly one:
+must produce:
 
 ```text
 STRING("hello")
+EOF
 ```
 
-token followed by EOF.
+using the existing:
+
+```text
+TokenType.STRING
+```
+
+Do not create a separate:
+
+```text
+DOUBLE_STRING
+```
+
+token type.
 
 ---
 
 # Token value
 
-Quotes are syntax and must NOT be part of the token value.
+Delimiter quotes are syntax and must NOT be included in the token value.
 
 Example:
 
 ```ars
-'hello'
+"hello"
 ```
 
 must produce conceptually:
@@ -128,27 +134,27 @@ Token(
 )
 ```
 
-NOT:
+not:
 
 ```python
 Token(
     TokenType.STRING,
-    "'hello'",
+    '"hello"',
     ...
 )
 ```
 
 ---
 
-# Empty strings
+# Empty double-quoted string
 
-An empty string is valid:
+This is valid:
 
 ```ars
-''
+""
 ```
 
-Expected token:
+Expected:
 
 ```text
 STRING("")
@@ -157,430 +163,443 @@ EOF
 
 ---
 
-# Source position
+# Single and double quotes share semantics
 
-The STRING token starts at the opening quote.
+For this milestone:
 
-Example:
-
-```text
-"   'hello'"
+```ars
+'hello'
 ```
 
-must produce STRING at:
+and:
 
-```text
-line 1
-column 4
+```ars
+"hello"
 ```
 
-The lexer must continue tracking the closing quote correctly so EOF position remains accurate.
+represent the same lexical STRING category.
+
+Their delimiter choice is not preserved in the token value.
+
+Both produce conceptually:
+
+```text
+STRING("hello")
+```
+
+Do not introduce different runtime types or token categories.
 
 ---
 
-# Ordinary contents
+# Reuse existing string scanner
 
-For this milestone, strings may contain ordinary characters that are not:
+IMPORTANT:
 
-- the closing single quote;
-- a physical newline;
-- escape syntax requiring interpretation.
+Do not duplicate the current single-quoted string scanner into a second nearly identical implementation.
 
-Examples that must work:
+Generalize the existing scanner where practical.
 
-```ars
-'hello world'
-'api.example.com'
-'/var/log/nginx/access.log'
-'status = healthy'
-'123'
-'500ms'
-'80%'
-'func return if'
-'-- this is text'
-'#timeout'
+Preferred conceptual shape:
+
+```python
+def _consume_string(self, quote: str) -> Token:
+    ...
 ```
 
-These contents must NOT be recursively tokenized.
+or equivalent.
 
-For example:
-
-```ars
-'500ms'
-```
-
-is:
+Then:
 
 ```text
-STRING("500ms")
+' -> _consume_string("'")
+" -> _consume_string('"')
 ```
 
-NOT:
+The exact method signature may differ if the existing architecture suggests a cleaner design.
+
+The objective is ONE string-scanning implementation with a configurable delimiter.
+
+---
+
+# Quote nesting
+
+The opposite quote type is ordinary string content.
+
+Therefore:
+
+```ars
+"it's healthy"
+```
+
+must produce:
 
 ```text
-DURATION("500ms")
+STRING("it's healthy")
 ```
+
+because `'` does not terminate a double-quoted string.
 
 Likewise:
 
 ```ars
-'-- comment'
-```
-
-is STRING content, not a comment.
-
----
-
-# Comment interaction
-
-Comment markers inside strings have no lexical meaning.
-
-Source:
-
-```ars
-'-- not a comment'
+'status = "healthy"'
 ```
 
 must produce:
+
+```text
+STRING('status = "healthy"')
+```
+
+because `"` does not terminate a single-quoted string.
+
+This must work WITHOUT escape sequences.
+
+---
+
+# Same delimiter terminates
+
+Without escape support, the same delimiter closes the string.
+
+Example:
+
+```text
+"hello"world
+```
+
+means:
+
+```text
+STRING("hello")
+IDENT("world")
+EOF
+```
+
+provided the remaining source is otherwise valid.
+
+Do not attempt to infer that the quote was intended as string content.
+
+---
+
+# Comments inside strings
+
+Comment markers remain plain text inside both string forms.
+
+Example:
+
+```ars
+"-- not a comment"
+```
+
+Expected:
 
 ```text
 STRING("-- not a comment")
 EOF
 ```
 
-Source:
+Likewise:
 
 ```ars
-'hello' -- real comment
+'-- not a comment'
 ```
 
-with a trailing newline must produce:
+must retain existing behavior.
 
-```text
-STRING("hello")
-NEWLINE
-EOF
+A real comment only begins after the string closes:
+
+```ars
+"hello" -- real comment
 ```
-
-The comment begins only after the string is closed.
 
 ---
 
-# Keyword interaction
+# Literal-looking contents
 
-String contents must not be classified as keywords.
-
-Example:
-
-```ars
-'func'
-'true'
-'null'
-```
-
-must each emit STRING.
-
-Do not emit:
-
-```text
-FUNC
-TRUE
-NULL
-```
-
-for content inside a string.
-
----
-
-# Numeric/literal interaction
-
-String contents must not invoke other literal scanners.
+All existing token syntax inside strings remains string content.
 
 Examples:
 
 ```ars
-'443'
-'3.14'
-'500ms'
-'92.5%'
+"443"
+"3.14"
+"500ms"
+"92.5%"
+"#timeout"
+"func"
+"true"
+"1..1000"
 ```
 
-must all emit STRING.
+must each produce STRING.
+
+Do not recursively lex the contents.
 
 ---
 
 # Physical newlines
 
-Single-quoted strings are NOT multiline strings in this milestone.
+Double-quoted strings are NOT multiline strings.
 
-Example source conceptually containing:
+This source:
 
 ```text
-'hello
-world'
+"hello
+world"
 ```
 
 must fail lexically.
 
-Do not allow the normal newline scanner to silently turn that into a multiline STRING.
+Do not continue searching across physical lines for the closing quote.
 
-Do not consume beyond the physical newline while searching for the closing quote.
+The same behavior must continue to apply to single-quoted strings.
 
 ---
 
 # Unterminated strings
 
-An opening quote without a closing quote is invalid.
+An opening double quote without a matching closing quote must produce the same kind of lexer-level string error used for single-quoted strings.
 
 Example:
 
 ```text
-'hello
+"hello
 ```
 
-at EOF must produce a lexer-level error.
+must fail.
 
-Do not silently emit:
+Prefer preserving the same error type and source-position semantics already introduced by TASK 008.
 
-```text
-STRING("hello")
-```
+Do not create a redundant second error class solely for double quotes.
 
-Do not silently consume EOF as a closing delimiter.
-
-Prefer a clear lexer-specific diagnostic.
-
-It is acceptable either to:
-
-- extend the existing `LexerError`; or
-- introduce a small specialized lexer exception such as `UnterminatedStringError`.
-
-Do not create a large diagnostic framework in this milestone.
-
-The error must retain useful source position information.
-
-Prefer pointing to the opening quote.
-
----
-
-# Unterminated string before newline
-
-Example physical source:
-
-```text
-'hello\n
-```
-
-must fail as an unterminated single-quoted string before normal NEWLINE tokenization proceeds.
-
-Do not continue scanning subsequent lines for a closing quote.
-
----
-
-# Escapes are out of scope
-
-Do NOT implement escape sequences yet.
-
-Examples whose semantics are NOT part of this milestone:
-
-```text
-'it\'s'
-'line\nbreak'
-'\\server'
-'\t'
-'\x41'
-'\u0041'
-```
-
-If the current ARS 0.0.1 specification defines escape syntax, acknowledge that it belongs to a later dedicated milestone.
-
-Do not partially implement escapes.
-
-If backslash handling must be explicitly defined to prevent accidental incorrect behavior, use the smallest temporary lexical behavior consistent with the current architecture and report the decision.
-
-Do not silently claim escape support.
-
----
-
-# Quote inside string
-
-Because escape sequences are not implemented yet, an unescaped single quote terminates the string.
-
-Conceptually:
-
-```text
-'abc'def
-```
-
-means the string closes after:
-
-```text
-abc
-```
-
-What follows is lexed normally.
-
-Do not attempt to infer user intent.
-
----
-
-# Adjacent strings
-
-Two adjacent strings are two tokens.
-
-Example:
-
-```text
-'a' 'b'
-```
-
-Expected:
-
-```text
-STRING("a")
-STRING("b")
-EOF
-```
-
-Do not concatenate adjacent strings lexically.
-
-String concatenation, if it exists, belongs to parser/runtime semantics.
-
----
-
-# Strings across newlines
-
-Source:
-
-```text
-'a'\n'b'
-```
-
-must produce:
-
-```text
-STRING("a")
-NEWLINE
-STRING("b")
-EOF
-```
-
-with correct positions.
+The diagnostic should identify the opening string position consistently.
 
 ---
 
 # CRLF
 
-A completed string followed by CRLF must preserve current newline normalization.
+Completed strings followed by CRLF must preserve existing newline normalization.
 
 Source:
 
 ```text
-'a'\r\n'b'
+"one"\r\n"two"
 ```
 
 Expected:
 
 ```text
-STRING("a")
+STRING("one")
 NEWLINE
-STRING("b")
+STRING("two")
 EOF
 ```
 
-Exactly one NEWLINE for CRLF.
+Exactly one NEWLINE token for CRLF.
 
 ---
 
-# Recommended implementation shape
+# Exact contents
 
-A small helper such as:
-
-```python
-def _consume_single_quoted_string(self) -> Token:
-    ...
-```
-
-is appropriate.
-
-Conceptually:
-
-```text
-remember opening position
-consume opening quote
-
-while not EOF:
-    if current is closing quote:
-        consume closing quote
-        return STRING
-
-    if current is physical newline:
-        raise unterminated-string error
-
-    consume ordinary character
-
-EOF before closing quote:
-    raise unterminated-string error
-```
-
-Prefer using an exact source slice or a simple character accumulator.
-
-Keep the existing cursor-based lexer architecture.
-
----
-
-# Scanner priority
-
-When the current character is:
-
-```text
-'
-```
-
-the lexer must enter string scanning immediately.
-
-Once inside the string scanner, contents such as:
-
-```text
---
-#
-500ms
-%
-func
-true
-```
-
-must be treated as string content rather than invoking their normal scanners.
-
----
-
-# Exact string contents
-
-Preserve content exactly for supported ordinary characters.
+Preserve string contents exactly.
 
 Example:
 
 ```ars
-'hello   world'
+"  hello   world  "
 ```
 
 must retain:
 
 ```text
-"hello   world"
+"  hello   world  "
 ```
 
-including repeated spaces.
+as the token value contents, excluding only the outer delimiter quotes.
+
+Do not trim or normalize internal whitespace.
+
+---
+
+# Adjacent strings
+
+Source:
+
+```text
+"one" "two"
+```
+
+must produce:
+
+```text
+STRING("one")
+STRING("two")
+EOF
+```
+
+Do not concatenate them lexically.
+
+Likewise mixed delimiters:
+
+```text
+'one' "two"
+```
+
+must produce two STRING tokens.
+
+---
+
+# Mixed quote tests
+
+These must work:
+
+```ars
+"it's working"
+```
+
+→
+
+```text
+STRING("it's working")
+```
+
+and:
+
+```ars
+'status = "healthy"'
+```
+
+→ a STRING whose value is:
+
+```text
+status = "healthy"
+```
+
+Do not require escaping the opposite delimiter.
+
+---
+
+# Escape sequences remain out of scope
+
+Do NOT implement semantics for:
+
+```text
+"\n"
+"\t"
+"\""
+"\\"
+'\n'
+'\''
+```
+
+If the current implementation treats backslash as an ordinary character until a later escape milestone, preserve that temporary behavior consistently.
+
+Do not claim escape decoding support.
+
+Do not add partial escape decoding.
+
+---
+
+# f-strings remain out of scope
+
+Do NOT implement:
+
+```ars
+f"hello {name}"
+f'hello {name}'
+```
+
+Do not reserve `f` specially as part of this task.
+
+At the current lexer level:
+
+```text
+f"hello"
+```
+
+may naturally tokenize as:
+
+```text
+IDENT("f")
+STRING("hello")
+```
+
+until the dedicated f-string/parser milestone.
+
+That is acceptable.
+
+Do not prematurely introduce an FSTRING token.
+
+---
+
+# Position tracking
+
+STRING token position always points to the opening delimiter.
 
 Example:
 
-```ars
-'  hello  '
+```text
+   "hello"
 ```
 
-must retain leading/trailing spaces inside the quotes.
+must produce STRING beginning at:
 
-Do not trim string values.
+```text
+line 1
+column 4
+```
+
+Example:
+
+```text
+\n  "hello"
+```
+
+must produce:
+
+```text
+NEWLINE
+STRING(...)
+EOF
+```
+
+with STRING at:
+
+```text
+line 2
+column 3
+```
+
+EOF position must remain correct.
+
+---
+
+# Recommended implementation
+
+Prefer generalizing the previous single-quoted scanner.
+
+Conceptually:
+
+```text
+current character is quote delimiter
+        ↓
+remember opening line/column
+        ↓
+consume delimiter
+        ↓
+scan until matching same delimiter
+        ↓
+other quote type is ordinary content
+        ↓
+physical newline before close -> error
+EOF before close -> error
+        ↓
+consume closing delimiter
+        ↓
+emit STRING
+```
+
+Avoid duplicated source traversal logic.
 
 ---
 
@@ -588,30 +607,22 @@ Do not trim string values.
 
 Do NOT implement:
 
-- double-quoted strings;
-- escape sequences;
-- backslash decoding;
+- escape decoding;
+- backslash semantics;
 - f-strings;
 - interpolation;
-- `${...}`;
-- `{...}` interpolation;
+- expression interpolation;
 - multiline strings;
 - triple quotes;
 - raw strings;
 - string concatenation;
-- string operators;
-- string methods;
-- parser string expressions;
-- runtime strings beyond token values;
-- punctuation unrelated to current lexing;
-- INDENT;
-- DEDENT;
 - parser;
 - AST;
 - validator;
 - interpreter;
-- runtime;
-- WARN;
+- runtime string methods;
+- INDENT;
+- DEDENT;
 - networking;
 - concurrency.
 
@@ -630,19 +641,21 @@ tests/lexer/
 Prefer:
 
 ```text
-tests/lexer/test_single_quoted_strings.py
+tests/lexer/test_double_quoted_strings.py
 ```
+
+or refactor shared string tests only if that remains focused and improves clarity.
 
 At minimum cover the following.
 
 ---
 
-## Basic string
+## Basic double-quoted string
 
 Source:
 
 ```text
-"'hello'"
+"hello"
 ```
 
 Expected:
@@ -659,7 +672,7 @@ EOF
 Source:
 
 ```text
-"''"
+""
 ```
 
 Expected:
@@ -671,105 +684,84 @@ EOF
 
 ---
 
-## Spaces in string
+## Internal whitespace
 
 Source:
 
 ```text
-"'hello world'"
+"  hello   world  "
 ```
 
-Expected:
-
-```text
-STRING("hello world")
-EOF
-```
+must preserve exact contents.
 
 ---
 
-## Preserve internal whitespace
+## Position
 
 Source:
 
 ```text
-"'  hello   world  '"
+   "hello"
 ```
 
-must retain exact internal string contents.
-
----
-
-## Position tracking
-
-Source:
-
-```text
-"   'hello'"
-```
-
-STRING must begin at:
+STRING starts at:
 
 ```text
 line 1
 column 4
 ```
 
-Verify EOF position.
-
 ---
 
-## Multiple strings
+## Multiple double-quoted strings
 
 Source:
 
 ```text
-"'one' 'two' 'three'"
+"one" "two" "three"
 ```
 
-Expected:
-
-```text
-STRING("one")
-STRING("two")
-STRING("three")
-EOF
-```
-
-Verify positions.
+Expected three STRING tokens and EOF.
 
 ---
 
-## Strings and newline
+## Mixed delimiter strings
 
 Source:
 
 ```text
-"'one'\n'two'"
+'one' "two" 'three'
 ```
 
-Expected:
-
-```text
-STRING("one")
-NEWLINE
-STRING("two")
-EOF
-```
-
-Verify all positions.
+must produce three STRING tokens.
 
 ---
 
-## CRLF
+## Single quote inside double string
 
 Source:
 
 ```text
-"'one'\r\n'two'"
+"it's healthy"
 ```
 
-Expected exactly one NEWLINE between the two STRING tokens.
+must produce one STRING containing:
+
+```text
+it's healthy
+```
+
+---
+
+## Double quote inside single string
+
+Source:
+
+```text
+'status = "healthy"'
+```
+
+must remain one STRING.
 
 ---
 
@@ -778,24 +770,19 @@ Expected exactly one NEWLINE between the two STRING tokens.
 Source:
 
 ```text
-"'-- not a comment'"
+"-- not a comment"
 ```
 
-Expected:
-
-```text
-STRING("-- not a comment")
-EOF
-```
+must remain STRING content.
 
 ---
 
-## Real comment after string
+## Real comment following string
 
 Source:
 
 ```text
-"'hello' -- comment\n"
+"hello" -- comment\n
 ```
 
 Expected:
@@ -808,61 +795,52 @@ EOF
 
 ---
 
-## Keyword-looking content
+## Literal-looking contents
 
-Sources:
+Test at least:
 
 ```text
-"'func'"
-"'true'"
-"'null'"
+"443"
+"500ms"
+"92.5%"
+"#timeout"
+"true"
 ```
 
-must each produce STRING.
+Each must emit STRING.
 
 ---
 
-## Numeric-looking content
-
-Sources:
-
-```text
-"'443'"
-"'3.14'"
-"'500ms'"
-"'92.5%'"
-```
-
-must each produce STRING.
-
----
-
-## Constant-looking content
+## Newline-separated strings
 
 Source:
 
 ```text
-"'#timeout'"
+"one"\n"two"
 ```
 
-must produce:
+Expected:
 
 ```text
-STRING("#timeout")
+STRING("one")
+NEWLINE
+STRING("two")
 EOF
 ```
 
+Verify positions.
+
 ---
 
-## Path-like content
+## CRLF
 
 Source:
 
 ```text
-"'/var/log/nginx/access.log'"
+"one"\r\n"two"
 ```
 
-must preserve the path exactly.
+must emit exactly one NEWLINE.
 
 ---
 
@@ -871,46 +849,39 @@ must preserve the path exactly.
 Source:
 
 ```text
-"'hello"
+"hello
 ```
 
-must raise a lexer-level unterminated-string error.
-
-Verify useful source location information.
+must raise the existing string-level lexer error.
 
 ---
 
 ## Unterminated before LF
 
-Source containing:
-
-```text
-'hello\n
-```
-
-must fail before accepting the newline as part of the string.
+A physical newline before the closing quote must produce an unterminated-string error.
 
 ---
 
 ## Unterminated before CRLF
 
-Equivalent CRLF form must also fail correctly.
+Equivalent behavior for CRLF.
 
 ---
 
-## Existing literal regression
+## Existing single-quoted behavior
 
-Ensure existing:
+All existing TASK 008 single-quoted tests must continue to pass.
 
-```text
-500ms
-92.5%
-443
-true
-#timeout
+Explicitly verify at least:
+
+```ars
+'hello'
+'-- text'
+'500ms'
+''
 ```
 
-outside strings continue to produce their existing token types.
+remain unchanged.
 
 ---
 
@@ -918,19 +889,7 @@ outside strings continue to produce their existing token types.
 
 Run the entire test suite.
 
-All previous tests for:
-
-- token model;
-- lexer foundation;
-- comments;
-- identifiers;
-- keywords;
-- constant identifiers;
-- numbers;
-- durations;
-- percentages;
-
-must continue to pass.
+All previous lexer milestones must remain green.
 
 ---
 
@@ -938,19 +897,19 @@ must continue to pass.
 
 The task is complete when:
 
-1. Basic `'...'` strings work.
-2. Empty strings work.
-3. Quotes are excluded from token values.
-4. Internal whitespace is preserved.
-5. Contents are not recursively tokenized.
-6. `--` inside strings is not a comment.
-7. Numeric/duration/percentage-looking contents remain STRING.
-8. Physical newlines cannot occur inside these strings.
-9. Unterminated strings produce lexer-level errors.
-10. Positions remain correct.
-11. CRLF behavior remains correct.
-12. No escape semantics were implemented.
-13. No double-quoted or f-string syntax was implemented.
+1. `"..."` strings work.
+2. Empty double strings work.
+3. Both quote styles emit TokenType.STRING.
+4. Outer quotes are excluded from token values.
+5. Single quote is ordinary content inside double quotes.
+6. Double quote is ordinary content inside single quotes.
+7. Existing single-quoted behavior remains unchanged.
+8. Comment syntax inside strings remains text.
+9. Physical newlines remain invalid inside strings.
+10. Unterminated strings use consistent diagnostics.
+11. String scanning logic is reused/generalized rather than duplicated.
+12. No escapes were implemented.
+13. No f-string support was implemented.
 14. Full test suite passes.
 15. No next milestone was implemented.
 
@@ -982,6 +941,6 @@ Any specification ambiguity discovered.
 
 ## Next milestone
 
-`Lexer: double-quoted string literals`
+`Lexer: string escape sequences`
 
 Do not implement it.
