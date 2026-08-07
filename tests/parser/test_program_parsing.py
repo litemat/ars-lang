@@ -238,10 +238,16 @@ def test_parse_statement_still_leaves_newline_for_its_caller() -> None:
 @pytest.mark.parametrize(
     ("source", "expected", "actual", "line", "column"),
     [
-        ("a: 1 b: 2", "NEWLINE or EOF", TokenType.IDENT, 1, 6),
+        ("a: 1 b: 2", "NEWLINE, DEDENT, or EOF", TokenType.IDENT, 1, 6),
         ("a: 1\nb:\nc: 3", "expression", TokenType.NEWLINE, 2, 3),
-        ("values[0]\nnext: 10", "NEWLINE or EOF", TokenType.LBRACKET, 1, 7),
-        ("a: b: c", "NEWLINE or EOF", TokenType.COLON, 1, 5),
+        (
+            "values[0]\nnext: 10",
+            "NEWLINE, DEDENT, or EOF",
+            TokenType.LBRACKET,
+            1,
+            7,
+        ),
+        ("a: b: c", "NEWLINE, DEDENT, or EOF", TokenType.COLON, 1, 5),
         ("value: 1 +\n2", "expression", TokenType.NEWLINE, 1, 11),
     ],
 )
@@ -287,6 +293,26 @@ def test_unexpected_top_level_dedent_is_not_skipped() -> None:
     assert parser.current() is dedent
 
 
+def test_dedent_after_top_level_statement_remains_invalid() -> None:
+    dedent = Token(TokenType.DEDENT, None, 1, 5)
+    parser = Parser(
+        [
+            Token(TokenType.IDENT, "a", 1, 1),
+            Token(TokenType.COLON, ":", 1, 2),
+            Token(TokenType.NUMBER, 1, 1, 4),
+            dedent,
+            Token(TokenType.EOF, None, 1, 5),
+        ]
+    )
+
+    with pytest.raises(ParserError) as error:
+        parser.parse_program()
+
+    assert error.value.expected == "expression"
+    assert error.value.actual is TokenType.DEDENT
+    assert parser.current() is dedent
+
+
 def test_if_block_remains_unsupported() -> None:
     parser = parser_for('if ready:\n    print("yes")')
 
@@ -296,4 +322,3 @@ def test_if_block_remains_unsupported() -> None:
     assert error.value.expected == "expression"
     assert error.value.actual is TokenType.IF
     assert (error.value.line, error.value.column) == (1, 1)
-

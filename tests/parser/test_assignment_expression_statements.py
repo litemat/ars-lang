@@ -348,9 +348,11 @@ def test_statement_boundary_rejects_unsupported_trailing_syntax(
     with pytest.raises(ParserError) as error:
         parser.parse_statement()
 
-    assert error.value.expected == "NEWLINE or EOF"
+    assert error.value.expected == "NEWLINE, DEDENT, or EOF"
     assert error.value.actual is actual
-    assert error.value.message == "Expected NEWLINE or EOF after statement"
+    assert error.value.message == (
+        "Expected NEWLINE, DEDENT, or EOF after statement"
+    )
     assert (error.value.line, error.value.column) == (line, column)
     assert parser.current().type is actual
 

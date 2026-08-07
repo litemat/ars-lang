@@ -1,57 +1,47 @@
-# TASK 027 — Parser: Program and NEWLINE handling
+# TASK 028 — Parser: block statement lists with INDENT / DEDENT
 
 ## Goal
 
-Implement whole-program parsing for the currently supported top-level ARS statement subset.
+Implement reusable indentation-based block parsing for ARS 0.0.1.
 
-Add:
-
-```python
-parse_program() -> Program
-```
-
-The parser must now be able to consume a complete ARS source token stream containing:
-
-- assignment statements;
-- constant declarations;
-- expression statements;
-- blank lines;
-- comment-only lines as represented by lexer NEWLINE tokens;
-- optional final newline;
-- EOF.
-
-Example:
-
-```ars
-#limit: 10
-
-value: 5
-result: value * 2
-
-print(result)
-```
-
-must produce conceptually:
+This milestone adds the grammar primitive that future compound statements will reuse:
 
 ```text
-Program
-├── ConstantDeclaration("limit", 10)
-├── AssignmentStatement("value", 5)
-├── AssignmentStatement("result", value * 2)
-└── ExpressionStatement(print(result))
+NEWLINE
+INDENT
+    statement
+    statement
+    ...
+DEDENT
 ```
 
-This milestone does NOT implement blocks or new statement kinds.
+Conceptually, future grammar will use it like:
 
-Do NOT implement:
+```text
+parse IF header
+expect COLON
+parse_block()
+```
 
-- INDENT/DEDENT block parsing;
-- `if`;
-- functions;
-- return;
-- loops;
-- validator;
-- interpreter.
+or:
+
+```text
+parse FUNC header
+expect COLON
+parse_block()
+```
+
+TASK 028 does NOT implement IF, FUNC, FOR, LOOP, EXCEPT, WHEN, or any other block owner.
+
+It implements only:
+
+- `Block` AST;
+- block statement-list parsing;
+- NEWLINE handling around a block;
+- INDENT consumption;
+- DEDENT consumption;
+- nested statement-list boundary infrastructure;
+- statement boundary support for DEDENT.
 
 ---
 
@@ -62,13 +52,14 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- program/statement/newline sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
-- relevant current parts of `docs/grammar/GRAMMAR.md`
+- block / indentation / statement-list sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- relevant parts of `docs/grammar/GRAMMAR.md`
 - `ars/tokens.py`
 - `ars/ast.py`
 - `ars/parser.py`
-- current statement/parser tests
-- current lexer NEWLINE/indentation tests
+- lexer indentation tests
+- Program parsing tests
+- statement parsing tests
 
 Current target remains:
 
@@ -76,786 +67,296 @@ Current target remains:
 ARS 0.0.1
 ```
 
-Do not implement later-version features.
+Do not implement later-version behavior.
 
 ---
 
-# Existing statement support
+# Existing parser status
 
-Parser currently supports individual:
+Currently completed:
 
 ```text
-AssignmentStatement
-ConstantDeclaration
-ExpressionStatement
+SOURCE → LEXER → TOKENS
+
+EXPRESSION PARSER ✅
+
+STATEMENTS
+├── AssignmentStatement ✅
+├── ConstantDeclaration ✅
+└── ExpressionStatement ✅
+
+Program / top-level NEWLINE handling ✅
 ```
 
-through:
+The lexer already emits:
+
+```text
+NEWLINE
+INDENT
+DEDENT
+EOF
+```
+
+according to indentation structure.
+
+TASK 028 makes the Parser understand INDENT/DEDENT as nested statement-list structure.
+
+---
+
+# New AST node — Block
+
+Add:
+
+```text
+Block
+```
+
+deriving from:
+
+```text
+Node
+```
+
+Conceptual structure:
 
 ```python
-parse_statement()
+Block(
+    line: int,
+    column: int,
+    statements: tuple[Statement, ...],
+)
 ```
 
-`parse_statement()` currently:
+A Block is NOT itself a Statement.
 
-- parses exactly one statement;
-- validates that the following token is NEWLINE or EOF;
-- does NOT consume NEWLINE.
+Preferred hierarchy:
 
-Preserve this behavior.
+```text
+Node
+├── Program
+├── Block
+├── Statement
+│   ├── AssignmentStatement
+│   ├── ConstantDeclaration
+│   └── ExpressionStatement
+└── Expression
+```
+
+Do not make Block inherit from Statement.
+
+A block is a structural container owned by a future compound statement.
 
 ---
 
-# Program AST
+# Block statements are immutable
 
-The existing:
-
-```text
-Program
-```
-
-AST node is now used by the Parser for the first time.
-
-Its:
-
-```text
-statements
-```
-
-must be an immutable ordered collection, preferably the existing:
+Use:
 
 ```python
 tuple[Statement, ...]
 ```
 
-design.
+for the final Block statement collection.
 
-Do not mutate a Program after construction.
+A temporary list while parsing is fine.
 
----
+Do not expose a mutable production AST list.
 
-# Program source position
-
-Program represents the entire source unit.
-
-Use:
-
-```text
-line = 1
-column = 1
-```
-
-for Program.
-
-This remains true even if the source starts with blank lines or comments.
-
-Example:
-
-```ars
-
-
-value: 10
-```
-
-still produces:
-
-```text
-Program(line=1, column=1, ...)
-```
-
-Do not set Program position to the first statement.
-
-If the authoritative ARS 0.0.1 specification explicitly defines a different Program source position, report the conflict.
+Preserve existing AST immutability conventions.
 
 ---
 
-# parse_program()
+# Block source position
 
-Add:
-
-```python
-parse_program() -> Program
-```
-
-as the whole-source grammar entry point.
-
-Conceptually:
-
-```text
-skip leading NEWLINEs
-
-while current != EOF:
-    parse one statement
-    append it
-
-    consume statement-separating NEWLINEs
-
-return Program(...)
-```
-
-Keep implementation small and explicit.
-
----
-
-# Ownership of NEWLINE
-
-This milestone establishes a clear responsibility split:
-
-```text
-parse_statement()
-    parses statement content
-    validates boundary
-    does NOT consume NEWLINE
-
-parse_program()
-    owns top-level NEWLINE consumption
-```
-
-Do not change `parse_statement()` to skip or consume NEWLINE automatically.
-
-This separation is required for future block parsing.
-
----
-
-# Leading blank lines
-
-Source:
-
-```ars
-
-
-value: 10
-```
-
-must parse successfully.
-
-Leading NEWLINE tokens are ignored by Program parsing.
-
-Result:
-
-```text
-Program
-└── AssignmentStatement("value", 10)
-```
-
-No EmptyStatement nodes.
-
----
-
-# Blank lines between statements
-
-Source:
-
-```ars
-a: 1
-
-
-b: 2
-```
-
-must produce exactly two statements.
-
-The blank physical lines do not create AST nodes.
-
----
-
-# Trailing blank lines
-
-Source:
-
-```ars
-a: 1
-
-
-```
-
-must still produce exactly one AssignmentStatement.
-
-Trailing NEWLINE tokens are consumed before EOF.
-
----
-
-# Empty source
-
-Source:
-
-```text
-""
-```
-
-must produce:
-
-```python
-Program(
-    line=1,
-    column=1,
-    statements=(),
-)
-```
-
-No ParserError.
-
----
-
-# Source containing only NEWLINEs
-
-Example:
-
-```text
-"\n\n\n"
-```
-
-must produce an empty Program.
-
----
-
-# Comment-only source
-
-Comments are removed by Lexer but their physical line endings may remain as NEWLINE tokens.
-
-Example:
-
-```ars
--- comment
--- another comment
-```
-
-must produce:
-
-```text
-Program(statements=())
-```
-
-according to existing lexer comment/NEWLINE behavior.
-
-Parser must not reimplement comment scanning.
-
----
-
-# Comments between statements
-
-Example:
-
-```ars
-a: 1
-
--- explanation
--- another comment
-
-b: 2
-```
-
-must produce only:
-
-```text
-AssignmentStatement("a", ...)
-AssignmentStatement("b", ...)
-```
-
-No comment AST nodes.
-
----
-
-# Statement order
-
-Preserve exact source order.
-
-Example:
-
-```ars
-#limit: 10
-value: 1
-print(value)
-result: value + 1
-```
-
-Program statements must remain:
-
-```text
-1. ConstantDeclaration
-2. AssignmentStatement
-3. ExpressionStatement
-4. AssignmentStatement
-```
-
-Do not sort/group by statement type.
-
----
-
-# Program statement tuple
-
-Construct the final AST using an immutable ordered tuple.
-
-Conceptually:
-
-```python
-Program(
-    line=1,
-    column=1,
-    statements=tuple(statements),
-)
-```
-
-A temporary local list during parsing is fine.
-
-Do not expose a mutable list as the final AST collection.
-
----
-
-# Single statement program
-
-Source:
-
-```ars
-value: 10
-```
-
-must parse to Program containing exactly one statement.
-
-Works both:
-
-- with final newline;
-- without final newline.
-
----
-
-# Final newline optional
-
-These must produce equivalent Program ASTs:
-
-```text
-"value: 10"
-```
-
-and:
-
-```text
-"value: 10\n"
-```
-
-except source-position details already encoded in tokens where relevant.
-
-Program statement structure must be equivalent.
-
----
-
-# Multiple statements
-
-Example:
-
-```ars
-#limit: 10
-value: 5
-result: value * 2
-print(result)
-```
-
-must parse as four statements.
-
----
-
-# NEWLINE consumption after statement
-
-Given tokens conceptually:
-
-```text
-IDENT COLON NUMBER NEWLINE IDENT COLON NUMBER EOF
-```
-
-after parse_program completes:
-
-```text
-current == EOF
-```
-
-All top-level separating NEWLINEs have been consumed.
-
----
-
-# EOF behavior
-
-`parse_program()` should finish with current token at EOF.
-
-It may use existing EOF-safe cursor semantics.
-
-Do not advance indefinitely past EOF.
-
-Do not fabricate another EOF token.
-
----
-
-# Do not require a final NEWLINE
-
-This is valid:
-
-```ars
-a: 1
-b: 2
-```
-
-where the second physical line terminates directly at EOF.
-
----
-
-# Expression statements
-
-Whole-program parsing must support existing ExpressionStatement syntax.
-
-Example:
-
-```ars
-print("hello")
-target.ping()
-1 + 2
-```
-
-produces three ExpressionStatements.
-
-Parser still performs no effect checking.
-
----
-
-# Equality statement regression
-
-Source:
-
-```ars
-value = 10
-```
-
-inside Program must remain:
-
-```text
-ExpressionStatement
-└── BinaryExpression(EQUAL)
-```
-
-Do not reinterpret it as assignment.
-
----
-
-# Assignment regression
-
-Source:
-
-```ars
-value: 10
-```
-
-inside Program remains AssignmentStatement.
-
----
-
-# Constant regression
-
-Source:
-
-```ars
-#limit: 10
-```
-
-inside Program remains ConstantDeclaration.
-
----
-
-# Mixed realistic program
-
-Use an integration case such as:
-
-```ars
-#timeout: 3s
-#limit: 10
-
-host: "api.example.com"
-ports: 1..10
-
-healthy: response.code = 200
-selected: config.timeout ?? timeout
-
-print(host)
-target.ping()
-```
-
-This should parse completely into Program using only already supported statement/expression syntax.
-
-No execution occurs.
-
----
-
-# Blank lines do not affect statement positions
-
-Each Statement retains its own starting line/column from source tokens.
-
-Program skipping NEWLINEs must not alter token source positions.
-
----
-
-# CRLF
-
-Whole-program parsing must work identically with:
-
-```text
-\r\n
-```
-
-line endings because Lexer normalizes them into existing NEWLINE tokens.
-
-Take at least one multi-statement program and compare LF/CRLF AST structure.
-
-Do not add CRLF handling directly inside Parser.
-
----
-
-# NEWLINE inside grouping/calls
-
-Do not create a new global policy that automatically discards every NEWLINE anywhere in expression parsing.
-
-`parse_program()` consumes NEWLINE only when it is at top-level between statements.
-
-This distinction is critical.
-
-If a NEWLINE occurs inside a context that current expression grammar rejects, it should remain rejected unless that specific grammar already explicitly supports it.
-
-Do not globally make multiline calls/expressions valid.
-
----
-
-# Top-level INDENT remains unsupported
-
-Example:
-
-```ars
-    value: 10
-```
-
-Lexer may emit:
+Use the consumed:
 
 ```text
 INDENT
-...
-DEDENT
-EOF
 ```
 
-At Program level, INDENT is NOT a blank separator.
-
-Do not skip it.
-
-`parse_program()` must eventually raise ParserError when it encounters an unexpected top-level INDENT.
-
-Top-level indentation grammar is not implemented.
-
----
-
-# DEDENT remains unsupported at top level
-
-An unexpected:
-
-```text
-DEDENT
-```
-
-at Program level must not be silently skipped as whitespace.
-
-Blocks will own DEDENT in TASK 028.
-
----
-
-# Block-shaped source remains unsupported
-
-Example:
-
-```ars
-if ready:
-    print("yes")
-```
-
-must NOT be implemented in this task.
-
-`IF` is still an unsupported statement start and should cause ParserError.
-
-Do not add special handling merely to make Program parsing proceed.
-
----
-
-# INDENT after currently valid statement
-
-Source conceptually:
-
-```ars
-value: 10
-    other: 20
-```
-
-must not silently flatten both statements into Program.
-
-Unexpected INDENT should fail.
-
----
-
-# No nested statement lists yet
-
-Program is only the TOP-LEVEL statement list.
-
-Do NOT introduce:
-
-```text
-Block
-Suite
-StatementList
-```
-
-AST nodes yet unless already explicitly required.
-
-TASK 028 will define block representation and INDENT/DEDENT ownership.
-
----
-
-# No automatic recovery
-
-If one statement is malformed, parse_program should fail with ParserError.
-
-Do NOT:
-
-- skip to next NEWLINE;
-- collect multiple errors;
-- return a partially successful Program.
-
-Example:
-
-```ars
-a: 1
-b:
-c: 3
-```
-
-must fail at the malformed second statement.
-
-No error recovery yet.
-
----
-
-# Statement boundary remains authoritative
-
-`parse_statement()` already rejects trailing unsupported syntax.
-
-Therefore whole Program parsing must also reject cases such as:
-
-```ars
-values[0]
-next: 10
-```
-
-because unsupported indexing must fail before Program moves to the next statement.
-
-Do not swallow syntax until NEWLINE.
-
----
-
-# Two statements on same line invalid
-
-Source conceptually:
-
-```ars
-a: 1 b: 2
-```
-
-must fail statement-boundary validation.
-
-Do not treat whitespace as a statement separator.
-
-ARS statement separation is NEWLINE/structural syntax.
-
----
-
-# Colon chaining remains invalid
-
-Example:
-
-```ars
-a: b: c
-```
-
-still fails.
-
-Program parsing does not change statement grammar.
-
----
-
-# Semicolon remains unsupported
-
-Do not add:
-
-```ars
-a: 1; b: 2
-```
-
-No SEMICOLON token/grammar exists.
-
----
-
-# Empty lines are not statements
-
-Do NOT create:
-
-```text
-EmptyStatement
-BlankStatement
-NewlineStatement
-CommentStatement
-```
-
-AST nodes.
-
-Blank/comment-only lines disappear at Program grammar level.
-
----
-
-# Program parsing should use parse_statement()
-
-Do not duplicate statement dispatch inside `parse_program()`.
+token's source position as the Block position.
 
 Conceptually:
 
 ```python
-statement = self.parse_statement()
+Block(
+    line=indent_token.line,
+    column=indent_token.column,
+    statements=...,
+)
 ```
 
-must remain the single statement parser.
+This identifies the source line where the indented suite begins.
 
-This ensures future statement types need to be added to one dispatcher.
+Do not use the owning header's position because the Block does not receive the header AST.
+
+If the authoritative ARS 0.0.1 specification explicitly defines a different Block source-position convention, report the conflict.
 
 ---
 
-# Recommended helper
+# No Block execution behavior
 
-A small parser helper such as:
+Do NOT add:
 
 ```python
-_skip_newlines()
+block.execute()
+block.evaluate()
 ```
 
-is appropriate if it keeps `parse_program()` clear.
+or scope/runtime fields.
 
-Its scope must be explicit.
-
-Do NOT call it implicitly from:
-
-```text
-current
-peek
-advance
-parse_expression
-parse_statement
-```
-
-It should be invoked only from grammar locations that explicitly permit blank/separating lines.
+Block is passive AST structure only.
 
 ---
 
-# No broad whitespace abstraction
+# parse_block()
 
-Do not combine:
+Add a reusable parser primitive conceptually equivalent to:
+
+```python
+parse_block() -> Block
+```
+
+Its precondition:
+
+```text
+the owning compound-statement parser has already consumed COLON
+```
+
+and current token is expected to begin the block separator sequence.
+
+Conceptual future use:
+
+```python
+self.expect(TokenType.COLON)
+body = self.parse_block()
+```
+
+TASK 028 tests may call parse_block directly after manually positioning the Parser after a fake header COLON.
+
+---
+
+# Block opening grammar
+
+After the owning header's COLON has already been consumed, a block requires:
+
+```text
+NEWLINE
+[optional additional blank/comment NEWLINEs]
+INDENT
+```
+
+Therefore:
+
+```ars
+header:
+    value: 10
+```
+
+conceptually reaches parse_block with:
+
+```text
+NEWLINE
+INDENT
+IDENT
+COLON
+NUMBER
+...
+```
+
+parse_block must:
+
+1. require at least one NEWLINE;
+2. consume additional NEWLINEs that occur before the first significant body line;
+3. require INDENT;
+4. parse the body statement list.
+
+---
+
+# Why additional NEWLINEs before INDENT are allowed
+
+Blank/comment-only lines between a header and its first real body statement must not destroy indentation parsing.
+
+Example:
+
+```ars
+header:
+
+    value: 10
+```
+
+Likewise:
+
+```ars
+header:
+    -- explanation
+    value: 10
+```
+
+The lexer does not produce INDENT for a blank/comment-only line.
+
+It emits NEWLINEs until the first significant indented line.
+
+Therefore parse_block must allow:
+
+```text
+NEWLINE
+NEWLINE
+NEWLINE
+INDENT
+...
+```
+
+before the first body statement.
+
+Do not require INDENT immediately after exactly one NEWLINE.
+
+---
+
+# A block must actually be indented
+
+Example:
+
+```ars
+header:
+value: 10
+```
+
+does NOT contain an indented body.
+
+After consuming header COLON and NEWLINE(s), parse_block sees IDENT rather than INDENT.
+
+Raise ParserError.
+
+Do not silently treat `value: 10` as the body.
+
+---
+
+# Comment-only content is not a block
+
+Example:
+
+```ars
+header:
+    -- comment
+next: 10
+```
+
+does not contain a real indented statement body.
+
+Comment-only lines do not produce AST statements and do not establish an indentation block.
+
+parse_block must eventually fail because no INDENT begins a significant body.
+
+Do not create an empty Block merely from a comment.
+
+---
+
+# Empty Block
+
+For ARS 0.0.1 this parser milestone requires at least one real Statement inside an indentation block.
+
+Do NOT accept a conceptual token sequence:
 
 ```text
 NEWLINE
@@ -863,44 +364,974 @@ INDENT
 DEDENT
 ```
 
-into a generic "whitespace" class.
+as a valid source block.
 
-They have different grammatical meaning.
+Raise ParserError when DEDENT appears before the first body Statement.
 
-Program skips NEWLINE only.
+Do not introduce:
+
+```text
+pass
+EmptyStatement
+```
+
+or implicit empty-block semantics.
+
+If the authoritative specification explicitly allows empty blocks, report that conflict.
 
 ---
 
-# parse_program with parser initially at EOF
+# Block body grammar
 
-This is the valid empty-program case.
+After INDENT:
 
-Return empty Program rather than ParserError.
+```text
+statement
+NEWLINE*
+statement
+NEWLINE*
+...
+DEDENT
+```
 
-This differs intentionally from:
+The body contains normal existing Statement AST nodes.
+
+For TASK 028 those may be:
+
+```text
+AssignmentStatement
+ConstantDeclaration
+ExpressionStatement
+```
+
+Future milestones will add compound statements using the same parser.
+
+---
+
+# Reuse parse_statement()
+
+Do NOT duplicate statement dispatch inside block parsing.
+
+Use:
 
 ```python
 parse_statement()
 ```
 
-at EOF, which remains invalid.
+for each body statement.
+
+This means the existing:
+
+```text
+assignment
+constant declaration
+expression statement
+```
+
+grammar behaves identically at top level and inside blocks.
 
 ---
 
-# Calling parse_statement manually remains unchanged
+# Blank lines inside Block
 
-Do not adjust TASK 025 behavior.
+Allow blank lines between body statements.
 
 Example:
 
 ```ars
-a: 1
-b: 2
+header:
+    a: 1
+
+
+    b: 2
 ```
 
-If the caller manually invokes `parse_statement()` only once, current should still be NEWLINE after the first statement.
+must produce:
 
-Only `parse_program()` consumes it.
+```text
+Block
+├── AssignmentStatement("a")
+└── AssignmentStatement("b")
+```
+
+No EmptyStatement nodes.
+
+---
+
+# Comment-only lines inside Block
+
+Comments are already removed by Lexer.
+
+Their physical NEWLINEs may remain.
+
+Example:
+
+```ars
+header:
+    a: 1
+
+    -- explanation
+    -- another comment
+
+    b: 2
+```
+
+must still produce exactly two Statements.
+
+Parser does not reimplement comments.
+
+---
+
+# Trailing blank/comment lines in a Block
+
+Example:
+
+```ars
+header:
+    a: 1
+
+    -- final body comment
+
+next: 2
+```
+
+The lexer may defer DEDENT until it reaches the next significant lower-indented line.
+
+parse_block may therefore encounter multiple NEWLINEs before DEDENT.
+
+Consume those permitted NEWLINEs and then consume the closing DEDENT.
+
+Do not create statements for them.
+
+---
+
+# DEDENT closes exactly one Block
+
+parse_block owns and consumes the DEDENT corresponding to its INDENT.
+
+Conceptually:
+
+```text
+INDENT
+    body
+DEDENT
+```
+
+Both structural tokens belong to parse_block.
+
+After successful parse_block:
+
+```text
+current token = first token after that block
+```
+
+or EOF.
+
+---
+
+# Consecutive DEDENTs
+
+Future nested blocks may produce:
+
+```text
+DEDENT
+DEDENT
+```
+
+Each parse_block consumes exactly its own closing DEDENT.
+
+Do NOT consume every consecutive DEDENT indiscriminately.
+
+One block parser owns one matching structural level.
+
+---
+
+# Statement boundary change
+
+TASK 025 introduced statement boundary validation using:
+
+```text
+NEWLINE
+EOF
+```
+
+Nested block parsing requires one additional valid boundary:
+
+```text
+DEDENT
+```
+
+Update the statement-boundary concept to:
+
+```text
+NEWLINE
+DEDENT
+EOF
+```
+
+This is necessary because the lexer may flush DEDENT before EOF when the final body statement has no physical trailing newline.
+
+---
+
+# Critical EOF example
+
+Source conceptually:
+
+```ars
+header:
+    value: 10
+```
+
+with no physical newline after `10` may lex as:
+
+```text
+IDENT("header")
+COLON
+NEWLINE
+INDENT
+IDENT("value")
+COLON
+NUMBER(10)
+DEDENT
+EOF
+```
+
+There may be NO NEWLINE between NUMBER and DEDENT.
+
+Therefore:
+
+```text
+parse_statement()
+```
+
+inside the block must accept DEDENT as a valid statement boundary.
+
+It must leave DEDENT unconsumed.
+
+Then:
+
+```text
+parse_block()
+```
+
+consumes that DEDENT.
+
+---
+
+# DEDENT is a boundary, not a Statement
+
+Although DEDENT becomes a valid token AFTER a parsed Statement:
+
+```text
+parse_statement()
+```
+
+called while current token itself is DEDENT must still raise ParserError.
+
+Do not treat DEDENT as:
+
+```text
+EmptyStatement
+BlockEndStatement
+```
+
+It is structural syntax owned by parse_block.
+
+---
+
+# Top-level DEDENT remains invalid
+
+The fact that parse_statement recognizes DEDENT as a possible boundary does NOT mean parse_program should skip DEDENT.
+
+At top level:
+
+```text
+DEDENT
+```
+
+remains unexpected.
+
+Existing Program behavior must continue to reject it.
+
+---
+
+# Top-level INDENT remains invalid
+
+Likewise parse_program still does NOT skip:
+
+```text
+INDENT
+```
+
+Unexpected top-level indentation remains ParserError.
+
+Only parse_block consumes INDENT.
+
+---
+
+# Opening NEWLINE ownership
+
+parse_block owns the NEWLINE sequence between a compound-statement header and its INDENT.
+
+Future architecture:
+
+```text
+parse IF header
+expect COLON
+parse_block()
+```
+
+Therefore the future IF parser should NOT itself consume the header's terminating NEWLINE before invoking parse_block.
+
+This division should be explicit.
+
+---
+
+# Internal NEWLINE ownership
+
+Within an opened block:
+
+```text
+parse_statement()
+    parses one statement and leaves NEWLINE/DEDENT
+
+parse_block()
+    consumes permitted NEWLINE separators between body statements
+```
+
+This mirrors top-level ownership:
+
+```text
+parse_program()
+    consumes top-level NEWLINE separators
+```
+
+---
+
+# Responsibility model
+
+After TASK 028:
+
+```text
+parse_expression()
+    owns expression grammar
+
+parse_statement()
+    owns one statement
+    does not consume separators
+    accepts NEWLINE / DEDENT / EOF as valid boundary
+
+parse_program()
+    owns top-level NEWLINE separators
+
+parse_block()
+    owns:
+        header→body NEWLINE sequence
+        INDENT
+        body NEWLINE separators
+        closing DEDENT
+```
+
+Keep this architecture clear.
+
+---
+
+# No global NEWLINE skipping
+
+Do NOT modify cursor primitives or parse_expression to automatically skip NEWLINE.
+
+NEWLINE remains contextual syntax.
+
+Only:
+
+```text
+parse_program
+parse_block
+```
+
+consume NEWLINE in explicitly permitted locations.
+
+---
+
+# No global INDENT/DEDENT skipping
+
+Likewise do not hide structural tokens in:
+
+```text
+current()
+peek()
+advance()
+check()
+match()
+expect()
+parse_expression()
+```
+
+Block grammar must see them explicitly.
+
+---
+
+# Block after fake header — testing strategy
+
+Since IF/FUNC are intentionally not implemented yet, tests may use a neutral tokenized header solely to position the Parser.
+
+Example real source:
+
+```ars
+header:
+    a: 1
+    b: 2
+```
+
+Lexer produces the required structure.
+
+Test may:
+
+1. construct Parser from Lexer output;
+2. consume/expect IDENT("header");
+3. consume/expect COLON;
+4. invoke parse_block();
+5. verify returned Block.
+
+This does NOT mean `header:` is a valid ARS statement.
+
+It is only a focused grammar test for the reusable block primitive.
+
+Do not implement a HeaderStatement.
+
+---
+
+# Block with one assignment
+
+Example body:
+
+```ars
+header:
+    value: 10
+```
+
+Block must contain one AssignmentStatement.
+
+---
+
+# Block with multiple statements
+
+```ars
+header:
+    value: 10
+    result: value * 2
+    print(result)
+```
+
+Block contains three Statements in exact source order.
+
+---
+
+# Block with constant declaration
+
+```ars
+header:
+    #limit: 10
+    value: limit
+```
+
+Parser may syntactically create:
+
+```text
+Block
+├── ConstantDeclaration
+└── AssignmentStatement
+```
+
+Do not decide constant scope semantics.
+
+---
+
+# Full expressions inside body
+
+Existing expression grammar remains available.
+
+Example:
+
+```ars
+header:
+    result: target.tcp(443).open()
+    ports: 1..100 by 2
+    healthy: response.code = 200
+```
+
+All should parse as existing Statement nodes inside Block.
+
+No execution occurs.
+
+---
+
+# Block source order
+
+Preserve exact body statement order.
+
+Do not group declarations separately from assignments or expression statements.
+
+---
+
+# Block followed by top-level token
+
+Example testing source:
+
+```ars
+header:
+    a: 1
+    b: 2
+next: 3
+```
+
+After:
+
+```python
+block = parser.parse_block()
+```
+
+current token must be:
+
+```text
+IDENT("next")
+```
+
+The closing DEDENT has already been consumed.
+
+Do NOT consume `next`.
+
+---
+
+# Block ending at EOF
+
+Example:
+
+```ars
+header:
+    a: 1
+```
+
+After successful parse_block:
+
+```text
+current == EOF
+```
+
+This must work with and without a physical final newline.
+
+---
+
+# Leading blank lines before body
+
+Example:
+
+```ars
+header:
+
+
+    a: 1
+```
+
+must still parse one-statement Block.
+
+---
+
+# Comment before first body statement
+
+Example:
+
+```ars
+header:
+    -- comment
+
+    a: 1
+```
+
+must parse one-statement Block if the lexer emits INDENT only at the first significant indented line according to the established lexer contract.
+
+---
+
+# Blank lines inside body
+
+Example:
+
+```ars
+header:
+    a: 1
+
+
+    b: 2
+```
+
+must preserve only two statements.
+
+---
+
+# Dedenting closes body
+
+Example:
+
+```ars
+header:
+    a: 1
+next: 2
+```
+
+`next: 2` is NOT part of the Block.
+
+parse_block returns after consuming DEDENT with current at `next`.
+
+---
+
+# Lower indentation comment does not itself close body
+
+Lexer indentation semantics already ignore comment-only indentation.
+
+Do not independently infer indentation width in Parser.
+
+Parser trusts INDENT/DEDENT tokens.
+
+---
+
+# Parser must not inspect spaces
+
+Do NOT examine source text or count whitespace in Parser.
+
+All indentation information is already represented by:
+
+```text
+INDENT
+DEDENT
+```
+
+Parser operates only on tokens.
+
+---
+
+# Missing initial NEWLINE
+
+A direct token sequence equivalent to:
+
+```text
+INDENT
+...
+```
+
+when parse_block expects the post-header newline must fail.
+
+parse_block's contract includes the required line break after a compound header.
+
+ARS blocks are not same-line blocks.
+
+---
+
+# Same-line block unsupported
+
+Future syntax like:
+
+```ars
+if ready: print("yes")
+```
+
+is not implemented by this block grammar.
+
+A block begins on a new physical line.
+
+Do not add one-line block syntax.
+
+---
+
+# Missing INDENT
+
+Example:
+
+```ars
+header:
+value: 10
+```
+
+must raise ParserError after the required NEWLINE sequence when parse_block expects INDENT.
+
+---
+
+# Empty/comment-only body
+
+Example:
+
+```ars
+header:
+    -- only comment
+next: 1
+```
+
+must fail as an absent indented statement block.
+
+Do not create empty Block.
+
+---
+
+# Immediate DEDENT after INDENT
+
+A manually constructed malformed sequence:
+
+```text
+NEWLINE
+INDENT
+DEDENT
+EOF
+```
+
+must raise ParserError because at least one Statement is required.
+
+---
+
+# Unexpected nested INDENT
+
+Because no compound statement currently owns a nested Block, a body such as conceptually:
+
+```ars
+header:
+    a: 1
+        b: 2
+```
+
+must fail when Parser encounters unexpected INDENT.
+
+Do not flatten nested indentation.
+
+Future IF/FUNC/etc. will consume nested blocks explicitly.
+
+---
+
+# Unexpected EOF before DEDENT
+
+Real Lexer normally flushes open indentation levels before EOF.
+
+Nevertheless Parser should fail clearly if handed a malformed token stream such as:
+
+```text
+NEWLINE
+INDENT
+IDENT COLON NUMBER
+NEWLINE
+EOF
+```
+
+without DEDENT.
+
+Do not silently close the block at EOF.
+
+The token-stream contract for a real Lexer includes explicit DEDENT.
+
+---
+
+# One Block consumes one DEDENT
+
+For a manually constructed stream:
+
+```text
+NEWLINE
+INDENT
+...
+DEDENT
+DEDENT
+EOF
+```
+
+the current parse_block should consume only the first DEDENT.
+
+The second remains current for the outer structural owner.
+
+---
+
+# Program regression
+
+Existing Program parsing of ordinary top-level code must remain unchanged:
+
+```ars
+#limit: 10
+
+value: 5
+print(value)
+```
+
+must still parse normally.
+
+---
+
+# Top-level indentation regression
+
+This remains invalid:
+
+```ars
+    value: 10
+```
+
+parse_program must not reinterpret it as a free-standing Block.
+
+A Block requires an owning compound grammar construct.
+
+---
+
+# No anonymous blocks in Program
+
+Do NOT permit:
+
+```text
+INDENT
+statements
+DEDENT
+```
+
+as a Program statement.
+
+Block is structural data returned only when explicitly requested by a compound grammar parser.
+
+---
+
+# No IF yet
+
+This source remains unsupported by parse_program:
+
+```ars
+if ready:
+    print("yes")
+```
+
+TASK 028 does not add an IF branch to parse_statement.
+
+The block primitive merely prepares for TASK 029.
+
+---
+
+# No FUNC/FOR/LOOP/etc.
+
+Likewise remain unsupported:
+
+```ars
+func test():
+    ...
+
+for value in values:
+    ...
+
+loop 10:
+    ...
+```
+
+Do not implement their owners.
+
+---
+
+# No scope creation
+
+A Block does NOT automatically create runtime scope during parsing.
+
+Do not attach:
+
+```text
+scope
+symbol_table
+parent
+environment
+```
+
+to Block.
+
+Interpreter design will decide scope behavior later.
+
+---
+
+# No validator behavior
+
+Parser does not decide:
+
+- whether ConstantDeclaration is legal in a Block;
+- whether an expression statement is useful;
+- whether assignments shadow outer bindings;
+- whether a block is reachable.
+
+Those are later semantic concerns.
+
+---
+
+# Recommended helper structure
+
+A focused implementation may use something conceptually like:
+
+```python
+def parse_block(self) -> Block:
+    self.expect(TokenType.NEWLINE, ...)
+    self._skip_newlines()
+
+    indent = self.expect(TokenType.INDENT, ...)
+
+    statements = []
+
+    if self.check(TokenType.DEDENT):
+        raise ParserError(...)
+
+    while not self.check(TokenType.DEDENT):
+        if self.is_at_end():
+            raise ParserError(...)
+
+        statement = self.parse_statement()
+        statements.append(statement)
+
+        while self.match(TokenType.NEWLINE):
+            pass
+
+    self.expect(TokenType.DEDENT, ...)
+
+    return Block(
+        line=indent.line,
+        column=indent.column,
+        statements=tuple(statements),
+    )
+```
+
+This is conceptual guidance only.
+
+Be careful that consuming pre-INDENT NEWLINEs and body NEWLINEs remain context-specific.
+
+Do not blindly copy this if existing parser helper behavior requires a cleaner implementation.
+
+---
+
+# Reuse or extend `_skip_newlines()`
+
+TASK 027 may already contain a helper used by parse_program.
+
+It may be reused from parse_block if its semantics are exactly:
+
+```text
+consume zero or more NEWLINE tokens
+```
+
+Do not change it to also consume INDENT/DEDENT.
+
+Do not make it implicit in unrelated parser methods.
+
+---
+
+# Statement-boundary helper
+
+If TASK 025/026 introduced a helper for:
+
+```text
+NEWLINE or EOF
+```
+
+extend it carefully to recognize:
+
+```text
+NEWLINE or DEDENT or EOF
+```
+
+as legal tokens following one parsed Statement.
+
+Do not duplicate boundary rules across several statement branches if a focused helper already exists.
 
 ---
 
@@ -909,354 +1340,344 @@ Only `parse_program()` consumes it.
 Add focused tests, preferably:
 
 ```text
-tests/parser/test_program_parsing.py
+tests/ast/test_block.py
+tests/parser/test_block_parsing.py
 ```
 
-Existing Program AST tests may be extended if necessary.
+or equivalent existing organization.
 
-Do not remove statement-level tests.
+Do not remove existing Program/statement tests.
 
 ---
 
-# Required tests — empty program
+# AST test — Block hierarchy
 
-Input:
+Verify Block is:
 
 ```text
-""
+Node
 ```
 
-Expected:
+but NOT:
 
 ```text
-Program(statements=())
+Statement
+Expression
 ```
 
 ---
 
-# Only blank lines
+# AST test — Block fields
 
-Input:
+Construct:
+
+```python
+Block(
+    line=2,
+    column=1,
+    statements=(...),
+)
+```
+
+and verify:
 
 ```text
-"\n\n\n"
+line
+column
+statements
 ```
 
-Expected empty Program.
+---
+
+# AST test — tuple
+
+Verify Block statements are immutable ordered tuple according to project conventions.
 
 ---
 
-# Only comments
+# AST test — equality
 
-Use real Lexer with comment-only source and verify empty Program according to existing NEWLINE behavior.
+Equivalent Block nodes compare equal.
 
 ---
 
-# Leading blank lines
+# AST test — immutability
+
+Preserve frozen AST behavior.
+
+---
+
+# Parser test — one-statement block
+
+Use fake header positioning:
 
 ```ars
+header:
+    value: 10
+```
+
+After consuming header IDENT and COLON, parse_block returns Block with one AssignmentStatement.
+
+---
+
+# Parser test — multiple statements
+
+```ars
+header:
+    value: 10
+    result: value * 2
+    print(result)
+```
+
+Verify exact statement type/order.
+
+---
+
+# Parser test — constant in block
+
+```ars
+header:
+    #limit: 10
+    value: limit
+```
+
+Verify both Statements.
+
+No constant-scope validation.
+
+---
+
+# Parser test — blank lines between body statements
+
+```ars
+header:
+    a: 1
 
 
+    b: 2
+```
+
+must contain two Statements only.
+
+---
+
+# Parser test — comment lines inside body
+
+Use real Lexer and verify comments create no AST statements.
+
+---
+
+# Parser test — blank lines before first body statement
+
+```ars
+header:
+
+
+    value: 10
+```
+
+must parse.
+
+---
+
+# Parser test — comment before first body statement
+
+```ars
+header:
+    -- comment
+
+    value: 10
+```
+
+must parse according to existing lexer indentation contract.
+
+---
+
+# Parser test — block followed by next top-level token
+
+```ars
+header:
+    a: 1
+next: 2
+```
+
+After parse_block:
+
+```text
+current == IDENT("next")
+```
+
+---
+
+# Parser test — final statement before DEDENT
+
+Critical direct/real-Lexer test for source ending with no final physical newline:
+
+```ars
+header:
+    value: 10
+```
+
+Verify parse_statement accepts DEDENT as boundary and parse_block consumes it.
+
+---
+
+# Parser test — source with final newline
+
+Equivalent block with final newline must also parse.
+
+---
+
+# Parser test — trailing blank lines before EOF
+
+```ars
+header:
+    value: 10
+
+
+```
+
+must parse and end at EOF after DEDENT.
+
+---
+
+# Parser test — missing indentation
+
+```ars
+header:
 value: 10
 ```
 
-must produce one AssignmentStatement.
+must raise ParserError.
 
 ---
 
-# Trailing blank lines
+# Parser test — comment-only body
 
 ```ars
-value: 10
-
-
+header:
+    -- nothing
+next: 1
 ```
 
-must produce one statement.
+must not become an empty valid Block.
 
 ---
 
-# Blank lines between statements
+# Parser test — malformed immediate DEDENT
 
-```ars
-a: 1
-
-
-b: 2
-```
-
-must produce two ordered AssignmentStatements.
-
----
-
-# Single assignment program
-
-```ars
-value: 10
-```
-
----
-
-# Single constant program
-
-```ars
-#limit: 10
-```
-
----
-
-# Single expression statement program
-
-```ars
-print("hello")
-```
-
----
-
-# Mixed program
-
-```ars
-#limit: 10
-
-value: 5
-result: value * 2
-
-print(result)
-```
-
-Verify exact statement count/order/types.
-
----
-
-# Equality versus assignment in Program
-
-Input:
-
-```ars
-value: 10
-check: value = 10
-value = 10
-```
-
-Expected:
+Manual token sequence:
 
 ```text
-AssignmentStatement
-AssignmentStatement(value=BinaryExpression(EQUAL))
-ExpressionStatement(BinaryExpression(EQUAL))
+NEWLINE
+INDENT
+DEDENT
+EOF
 ```
 
----
-
-# Constant versus assignment in Program
-
-```ars
-#limit: 10
-limit: 5
-```
-
-Parser should build two syntactically valid statements.
-
-No semantic constant-reassignment check yet.
+must fail because Block requires at least one Statement.
 
 ---
 
-# Statement positions
+# Parser test — missing DEDENT
 
-Use a program with leading blank lines and verify the actual statement line numbers remain correct.
+Use a direct malformed token sequence ending EOF while block remains logically open.
+
+Must raise ParserError.
 
 ---
 
-# Program position
+# Parser test — consume exactly one DEDENT
 
-Regardless of leading blanks:
+Manual nested structural tail:
 
 ```text
-Program.line == 1
-Program.column == 1
+...
+DEDENT
+DEDENT
+EOF
 ```
+
+parse_block consumes only the first closing DEDENT.
 
 ---
 
-# Final newline equivalence
+# Parser test — nested unexpected INDENT
 
-Compare:
+A body containing an unexplained nested INDENT must fail.
+
+Do not flatten it.
+
+---
+
+# Parser test — DEDENT boundary for parse_statement
+
+Direct token stream:
 
 ```text
-"value: 10"
+IDENT
+COLON
+NUMBER
+DEDENT
+EOF
 ```
 
-and:
-
-```text
-"value: 10\n"
-```
-
-AST structures should be equivalent.
+parse_statement should successfully return AssignmentStatement and leave DEDENT current.
 
 ---
 
-# Many trailing NEWLINEs
+# Parser test — DEDENT is not a statement
 
-Verify Parser finishes at EOF.
-
----
-
-# Comments between statements
-
-Example:
-
-```ars
-a: 1
--- comment
-
--- another
-b: 2
-```
-
-must produce two statements only.
+Calling parse_statement while current is DEDENT must still raise ParserError.
 
 ---
 
-# CRLF multi-statement program
+# Program regression — top-level DEDENT
 
-Verify same AST type/value structure as LF input.
-
----
-
-# Parser ends at EOF
-
-After successful parse_program:
-
-```text
-parser.current().type == EOF
-```
+parse_program must continue rejecting unexpected DEDENT.
 
 ---
 
-# parse_statement behavior regression
+# Program regression — top-level INDENT
 
-Prove it still leaves NEWLINE untouched when called directly.
-
-Do not let parse_program implementation accidentally change it.
+parse_program must continue rejecting unexpected INDENT.
 
 ---
 
-# Unexpected top-level INDENT
+# Program regression — normal source
 
-Use a token stream or real source that causes INDENT at Program level.
-
-parse_program must raise ParserError.
+Existing top-level Program tests must remain green.
 
 ---
 
-# Unexpected top-level DEDENT
+# IF remains unsupported
 
-Direct token test is acceptable.
-
-Do not skip it.
-
----
-
-# Unsupported IF
-
-Source:
+Use real source:
 
 ```ars
 if ready:
     print("yes")
 ```
 
-must still fail in TASK 027.
+and verify parse_program still fails because IF statement parsing is not part of TASK 028.
 
-Do not implement TASK 029 early.
+Do not implement it early.
 
 ---
 
-# Malformed middle statement
+# Full expression body regression
+
+Use:
 
 ```ars
-a: 1
-b:
-c: 3
+header:
+    status: target.tcp(443).open()
+    ports: 1..100 by 2
+    healthy: response.code = 200
+    selected: config.timeout ?? 3s
 ```
 
-must fail.
-
-Do not return partial Program.
-
----
-
-# Two statements same line
-
-```ars
-a: 1 b: 2
-```
-
-must fail.
-
----
-
-# Unsupported indexing inside Program
-
-```ars
-values[0]
-next: 10
-```
-
-must fail rather than treating `values` as a complete first statement.
-
----
-
-# Real integration program
-
-Use something like:
-
-```ars
-#timeout: 3s
-#limit: 10
-
-host: "api.example.com"
-ports: 1..100 by 2
-
-healthy: response.code = 200
-selected: config.timeout ?? timeout
-
-print(host)
-target.tcp(443).open()
-```
-
-Verify whole:
-
-```text
-SOURCE
- ↓
-LEXER
- ↓
-TOKENS
- ↓
-parse_program()
- ↓
-Program(tuple[Statement, ...])
-```
-
----
-
-# Existing regression
-
-Run all current:
-
-```text
-lexer
-AST
-cursor
-expression
-statement
-```
-
-tests.
-
-Do not alter established grammar behavior.
+Verify existing expression grammar composes correctly inside Block statements.
 
 ---
 
@@ -1268,7 +1689,7 @@ Run:
 python -m pytest
 ```
 
-All tests must remain green.
+All lexer, AST, expression, statement, and Program tests must remain green.
 
 ---
 
@@ -1276,28 +1697,25 @@ All tests must remain green.
 
 Do NOT implement:
 
-- Block AST;
-- Suite AST;
-- nested statement lists;
-- INDENT consumption;
-- DEDENT consumption;
-- IF;
-- ELIF;
-- ELSE;
-- FUNC;
-- RETURN;
-- FOR;
-- LOOP;
-- BREAK;
-- CONTINUE;
-- COLLECT;
-- EXCEPT;
-- WHEN;
+- IfStatement;
+- Elif branch AST;
+- Else branch AST;
+- FunctionDeclaration;
+- ReturnStatement;
+- ForStatement;
+- LoopStatement;
+- BreakStatement;
+- ContinueStatement;
+- Collect;
+- Except;
+- When guards;
+- anonymous top-level blocks;
+- same-line blocks;
+- parser recovery;
+- scopes;
 - validator;
 - interpreter;
-- scopes;
-- runtime execution;
-- parser recovery.
+- runtime.
 
 Do not implement the next milestone.
 
@@ -1307,24 +1725,24 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. `parse_program()` exists.
-2. it returns Program.
-3. Program statements are ordered and immutable.
-4. empty source produces empty Program.
-5. blank lines are skipped.
-6. comment-only lines create no statements.
-7. leading/trailing NEWLINEs are handled.
-8. multiple top-level statements parse.
-9. final newline is optional.
-10. `parse_statement()` still owns one statement only.
-11. `parse_statement()` still does not consume NEWLINE.
-12. `parse_program()` owns top-level NEWLINE consumption.
-13. Program finishes at EOF.
-14. top-level INDENT/DEDENT are not silently skipped.
-15. blocks remain unsupported.
-16. malformed statements fail the whole parse.
-17. no parser recovery is implemented.
-18. full existing test suite passes.
+1. Block exists as an immutable Node.
+2. Block stores ordered tuple[Statement, ...].
+3. parse_block() exists.
+4. block requires post-header NEWLINE.
+5. blank/comment NEWLINEs before INDENT are supported.
+6. INDENT is required.
+7. at least one real Statement is required.
+8. parse_statement() is reused inside the Block.
+9. blank/comment-only lines inside Block create no statements.
+10. DEDENT closes and is consumed by exactly one Block.
+11. parse_statement accepts DEDENT as a valid post-statement boundary.
+12. parse_statement called AT DEDENT still fails.
+13. EOF without explicit DEDENT is not silently accepted.
+14. final statement without physical trailing newline works with Lexer-generated DEDENT.
+15. top-level Program still rejects INDENT/DEDENT.
+16. IF/FUNC/FOR/LOOP remain unimplemented.
+17. no runtime/scope behavior exists.
+18. full project suite passes.
 19. no next milestone was implemented.
 
 ---
@@ -1335,7 +1753,7 @@ Report:
 
 ## Implemented
 
-Exact Program/newline parsing behavior.
+Exact Block AST and parsing behavior.
 
 ## Files changed
 
@@ -1345,60 +1763,67 @@ Exact files changed.
 
 Exact command and result.
 
-## NEWLINE ownership
+## Structural ownership
 
 Confirm:
 
 ```text
-parse_statement → does not consume NEWLINE
-parse_program   → consumes top-level NEWLINE separators
+parse_statement
+    leaves NEWLINE / DEDENT
+
+parse_program
+    owns top-level NEWLINE
+
+parse_block
+    owns block-opening NEWLINEs
+    owns INDENT
+    owns internal NEWLINE separators
+    owns one closing DEDENT
 ```
 
-## Program behavior
+## Block AST
 
-Confirm empty/blank/comment-only/multi-statement/final-newline cases.
+Confirm Block is structural Node with immutable statement tuple and is not a Statement itself.
 
-## Statement ordering
+## DEDENT boundary
 
-Confirm order is preserved in immutable Program.statements.
+Confirm parse_statement now accepts DEDENT after statement content but does not consume it.
 
-## Unsupported structure
+## Semantics boundary
 
-Confirm:
+Confirm Parser does NOT create scopes or execute Blocks.
 
-- INDENT/DEDENT blocks remain unimplemented;
-- IF remains unimplemented;
-- parser recovery remains unimplemented.
+## Unsupported grammar
+
+Confirm IF/FUNC/FOR/LOOP remain unsupported.
 
 ## Ambiguities
 
-Report any ARS 0.0.1 ambiguity around:
+Report any ARS 0.0.1 ambiguity/conflict involving:
 
-- multiple blank lines;
-- comment-only line handling;
-- Program source position;
-- final NEWLINE requirements.
+- empty blocks;
+- blank lines before first body statement;
+- Block source position;
+- same-line blocks;
+- EOF block closure.
 
 ## Current pipeline
 
 ```text
 SOURCE → LEXER → TOKENS ✅
 EXPRESSION PARSER ✅
+STATEMENTS ✅
+PROGRAM ✅
+BLOCK STRUCTURE / INDENT / DEDENT ✅
 
-STATEMENTS
-├── assignment ✅
-├── constant declaration ✅
-└── expression statement ✅
-
-PROGRAM / TOP-LEVEL NEWLINES ✅
-
-BLOCKS / INDENT / DEDENT ❌
-CONTROL FLOW ❌
+IF / ELIF / ELSE ❌
+FUNCTIONS ❌
+LOOPS ❌
 INTERPRETER ❌
 ```
 
 ## Next milestone
 
-`Parser: block statement lists with INDENT/DEDENT`
+`Parser: if / elif / else statements`
 
 Do not implement it.

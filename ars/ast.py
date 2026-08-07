@@ -124,6 +124,13 @@ class RangeExpression(Expression):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class Block(Node):
+    """An ordered indentation-delimited ARS statement suite."""
+
+    statements: tuple[Statement, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Program(Node):
     """Root AST node containing top-level statements in source order."""
 

@@ -6,6 +6,7 @@ from ars.ast import (
     AssignmentStatement,
     BinaryExpression,
     BinaryOperator,
+    Block,
     BooleanLiteral,
     CallExpression,
     ConstantDeclaration,
@@ -146,11 +147,11 @@ class Parser:
         """Parse all supported top-level statements through the final EOF."""
 
         statements: list[Statement] = []
-        self._skip_program_newlines()
+        self._skip_newlines()
 
         while not self.is_at_end():
             statements.append(self.parse_statement())
-            self._skip_program_newlines()
+            self._skip_newlines()
 
         return Program(
             line=1,
@@ -158,8 +159,47 @@ class Parser:
             statements=tuple(statements),
         )
 
+    def parse_block(self) -> Block:
+        """Parse one required indentation-delimited statement suite."""
+
+        self.expect(
+            TokenType.NEWLINE,
+            "Expected NEWLINE before block",
+        )
+        self._skip_newlines()
+        indent = self.expect(
+            TokenType.INDENT,
+            "Expected INDENT to start block",
+        )
+
+        if self.check(TokenType.DEDENT) or self.is_at_end():
+            raise ParserError(
+                self.current(),
+                "statement",
+                "Expected at least one statement in block",
+            )
+
+        statements: list[Statement] = []
+        while not self.check(TokenType.DEDENT):
+            if self.is_at_end():
+                raise ParserError(
+                    self.current(),
+                    TokenType.DEDENT,
+                    "Expected DEDENT after block",
+                )
+
+            statements.append(self.parse_statement())
+            self._skip_newlines()
+
+        self.expect(TokenType.DEDENT)
+        return Block(
+            line=indent.line,
+            column=indent.column,
+            statements=tuple(statements),
+        )
+
     def parse_statement(self) -> Statement:
-        """Parse one statement and leave its NEWLINE or EOF boundary current."""
+        """Parse one statement and leave its structural boundary current."""
 
         if self.check(TokenType.CONSTANT_IDENT):
             name = self.advance()
@@ -189,15 +229,19 @@ class Parser:
                 expression=expression,
             )
 
-        if self.current().type not in (TokenType.NEWLINE, TokenType.EOF):
+        if self.current().type not in (
+            TokenType.NEWLINE,
+            TokenType.DEDENT,
+            TokenType.EOF,
+        ):
             raise ParserError(
                 self.current(),
-                "NEWLINE or EOF",
-                "Expected NEWLINE or EOF after statement",
+                "NEWLINE, DEDENT, or EOF",
+                "Expected NEWLINE, DEDENT, or EOF after statement",
             )
         return statement
 
-    def _skip_program_newlines(self) -> None:
+    def _skip_newlines(self) -> None:
         while self.match(TokenType.NEWLINE):
             pass
 
