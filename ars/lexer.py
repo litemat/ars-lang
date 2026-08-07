@@ -4,6 +4,14 @@ from ars.tokens import Token, TokenType, keyword_type
 
 
 _DURATION_SUFFIXES = ("ms", "s", "m", "h")
+_STRING_ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
 
 
 class LexerError(Exception):
@@ -29,6 +37,21 @@ class UnterminatedStringError(LexerError):
         Exception.__init__(
             self,
             f"Unterminated {quote_name} string at line {line}, column {column}",
+        )
+
+
+class InvalidEscapeSequenceError(LexerError):
+    """A string contains an escape sequence unsupported by ARS."""
+
+    def __init__(self, escaped: str, line: int, column: int) -> None:
+        self.character = "\\"
+        self.escape_sequence = f"\\{escaped}"
+        self.line = line
+        self.column = column
+        Exception.__init__(
+            self,
+            f"Invalid escape sequence {self.escape_sequence} "
+            f"at line {line}, column {column}",
         )
 
 
@@ -155,17 +178,33 @@ class Lexer:
         column = self._column
 
         self._advance()
-        content_start = self._index
+        value: list[str] = []
 
         while not self._at_end():
             character = self._peek()
             if character == delimiter:
-                value = self._source[content_start : self._index]
                 self._advance()
-                return Token(TokenType.STRING, value, line, column)
+                return Token(TokenType.STRING, "".join(value), line, column)
             if character in ("\n", "\r"):
                 raise UnterminatedStringError(line, column, delimiter)
-            self._advance()
+            if character == "\\":
+                escape_line = self._line
+                escape_column = self._column
+                self._advance()
+                escaped = self._peek()
+
+                if escaped is None or escaped in ("\n", "\r"):
+                    raise UnterminatedStringError(line, column, delimiter)
+                if escaped not in _STRING_ESCAPES:
+                    raise InvalidEscapeSequenceError(
+                        escaped, escape_line, escape_column
+                    )
+
+                self._advance()
+                value.append(_STRING_ESCAPES[escaped])
+                continue
+
+            value.append(self._advance())
 
         raise UnterminatedStringError(line, column, delimiter)
 

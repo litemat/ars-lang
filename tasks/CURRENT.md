@@ -1,25 +1,30 @@
-# TASK 009 — Lexer: double-quoted string literals
+# TASK 010 — Lexer: string escape sequences
 
 ## Goal
 
-Extend ARS string literal lexing to support double-quoted strings:
+Add escape-sequence decoding to existing ARS string literals.
+
+ARS currently supports:
 
 ```ars
-"hello"
-"ARS"
-"node1.example.com"
-""
+'...'
+"..."
 ```
 
-The lexer already supports single-quoted strings:
+This milestone adds a deliberately small escape set for ARS 0.0.1:
 
-```ars
-'hello'
+```text
+\\   backslash
+\'   single quote
+\"   double quote
+\n   newline
+\r   carriage return
+\t   tab
 ```
 
-This milestone adds ONLY double-quoted string delimiters and should reuse/generalize the existing string-scanning implementation.
+The lexer must decode these sequences into the resulting `Token.value`.
 
-Do not implement escape sequences, f-strings, interpolation, multiline strings, parser semantics, or runtime string behavior.
+Do not implement f-strings, interpolation, Unicode escapes, hexadecimal escapes, raw strings, multiline strings, parser functionality, or runtime string operations.
 
 ---
 
@@ -30,11 +35,10 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant string/lexer sections of `docs/specs/ARS_0.0.1.md`
+- relevant string/escape sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
-- all existing lexer tests
-- especially the single-quoted string tests from the previous milestone
+- all existing string lexer tests
 
 Current implementation target remains:
 
@@ -42,85 +46,45 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Do not implement features from later versions.
+If the authoritative ARS 0.0.1 specification explicitly defines a different escape set, do not silently override it.
+
+Report the conflict before expanding semantics beyond this task.
 
 ---
 
-# Existing behavior
+# Existing string behavior
 
-The lexer currently supports:
-
-- source traversal;
-- 1-based positions;
-- whitespace;
-- LF / CRLF;
-- NEWLINE;
-- EOF;
-- `--` comments;
-- identifiers;
-- keywords;
-- booleans/null;
-- constant identifiers;
-- numbers;
-- durations;
-- percentages;
-- single-quoted strings.
-
-Preserve all existing behavior.
-
----
-
-# Double-quoted string syntax
-
-A double-quoted string starts with:
-
-```text
-"
-```
-
-and ends at the next:
-
-```text
-"
-```
-
-Example:
+The lexer already supports:
 
 ```ars
+'hello'
 "hello"
+''
+""
 ```
 
-must produce:
-
-```text
-STRING("hello")
-EOF
-```
-
-using the existing:
+using:
 
 ```text
 TokenType.STRING
 ```
 
-Do not create a separate:
+Both delimiter types share the same generalized string-scanning behavior.
 
-```text
-DOUBLE_STRING
-```
+Preserve that architecture.
 
-token type.
+Do not create separate escape implementations for single-quoted and double-quoted strings.
 
 ---
 
-# Token value
+# Core principle
 
-Delimiter quotes are syntax and must NOT be included in the token value.
+String token values represent the decoded string value.
 
-Example:
+Example source:
 
 ```ars
-"hello"
+"hello\nworld"
 ```
 
 must produce conceptually:
@@ -128,116 +92,146 @@ must produce conceptually:
 ```python
 Token(
     TokenType.STRING,
-    "hello",
+    "hello\nworld",
     line=1,
     column=1,
 )
 ```
 
-not:
+where the token value contains an actual newline character.
 
-```python
-Token(
-    TokenType.STRING,
-    '"hello"',
-    ...
-)
-```
-
----
-
-# Empty double-quoted string
-
-This is valid:
-
-```ars
-""
-```
-
-Expected:
+The token value must NOT remain:
 
 ```text
-STRING("")
-EOF
+hello\nworld
 ```
+
+with a literal backslash and `n`.
 
 ---
 
-# Single and double quotes share semantics
+# Supported escapes
 
-For this milestone:
+Implement exactly the following escape sequences unless the current 0.0.1 specification explicitly says otherwise.
 
-```ars
-'hello'
-```
+## Backslash
 
-and:
+Source:
 
 ```ars
-"hello"
+"\\"
 ```
 
-represent the same lexical STRING category.
-
-Their delimiter choice is not preserved in the token value.
-
-Both produce conceptually:
+Value:
 
 ```text
-STRING("hello")
+\
 ```
-
-Do not introduce different runtime types or token categories.
 
 ---
 
-# Reuse existing string scanner
+## Single quote
+
+Source:
+
+```ars
+'it\'s healthy'
+```
+
+Value:
+
+```text
+it's healthy
+```
+
+It must NOT terminate the single-quoted string.
+
+---
+
+## Double quote
+
+Source:
+
+```ars
+"status = \"healthy\""
+```
+
+Value:
+
+```text
+status = "healthy"
+```
+
+It must NOT terminate the double-quoted string.
+
+---
+
+## Newline escape
+
+Source:
+
+```ars
+"line1\nline2"
+```
+
+Token value contains:
+
+```text
+line1
+line2
+```
+
+with one actual newline character between them.
 
 IMPORTANT:
 
-Do not duplicate the current single-quoted string scanner into a second nearly identical implementation.
+This is NOT a physical source newline.
 
-Generalize the existing scanner where practical.
-
-Preferred conceptual shape:
-
-```python
-def _consume_string(self, quote: str) -> Token:
-    ...
-```
-
-or equivalent.
-
-Then:
-
-```text
-' -> _consume_string("'")
-" -> _consume_string('"')
-```
-
-The exact method signature may differ if the existing architecture suggests a cleaner design.
-
-The objective is ONE string-scanning implementation with a configurable delimiter.
+The source file remains one physical line.
 
 ---
 
-# Quote nesting
+## Carriage return escape
 
-The opposite quote type is ordinary string content.
-
-Therefore:
+Source:
 
 ```ars
-"it's healthy"
+"a\rb"
 ```
 
-must produce:
+Token value contains an actual:
 
 ```text
-STRING("it's healthy")
+\r
 ```
 
-because `'` does not terminate a double-quoted string.
+character.
+
+---
+
+## Tab escape
+
+Source:
+
+```ars
+"key\tvalue"
+```
+
+Token value contains an actual tab character.
+
+---
+
+# Escapes work in both delimiter styles
+
+The escape decoder is shared.
+
+Examples:
+
+```ars
+"it's fine"
+```
+
+requires no escape because `'` is not the delimiter.
 
 Likewise:
 
@@ -245,262 +239,466 @@ Likewise:
 'status = "healthy"'
 ```
 
-must produce:
+requires no escape.
 
-```text
-STRING('status = "healthy"')
+However these also work:
+
+```ars
+"quote: \""
+'quote: \''
 ```
 
-because `"` does not terminate a single-quoted string.
-
-This must work WITHOUT escape sequences.
+Do not make escape availability depend unnecessarily on delimiter choice.
 
 ---
 
-# Same delimiter terminates
+# Escaped delimiter
 
-Without escape support, the same delimiter closes the string.
-
-Example:
-
-```text
-"hello"world
-```
-
-means:
-
-```text
-STRING("hello")
-IDENT("world")
-EOF
-```
-
-provided the remaining source is otherwise valid.
-
-Do not attempt to infer that the quote was intended as string content.
-
----
-
-# Comments inside strings
-
-Comment markers remain plain text inside both string forms.
+An escaped delimiter must NOT terminate the string.
 
 Example:
 
 ```ars
-"-- not a comment"
+'it\'s working'
 ```
 
-Expected:
-
-```text
-STRING("-- not a comment")
-EOF
-```
+must produce exactly one STRING token.
 
 Likewise:
 
 ```ars
-'-- not a comment'
+"say \"hello\""
 ```
 
-must retain existing behavior.
-
-A real comment only begins after the string closes:
-
-```ars
-"hello" -- real comment
-```
+must produce exactly one STRING token.
 
 ---
 
-# Literal-looking contents
+# Escaped backslash before delimiter
 
-All existing token syntax inside strings remains string content.
+Correctly process sequences such as:
+
+```ars
+"c:\\temp"
+```
+
+Value conceptually:
+
+```text
+c:\temp
+```
+
+Do not treat the second backslash as beginning another unrelated token.
+
+Escape handling occurs inside the string scanner.
+
+---
+
+# Unknown escape sequences
+
+Unknown escape sequences are invalid in ARS 0.0.1 for this milestone.
 
 Examples:
 
-```ars
-"443"
-"3.14"
-"500ms"
-"92.5%"
-"#timeout"
-"func"
-"true"
-"1..1000"
+```text
+\q
+\x
+\u
+\z
 ```
 
-must each produce STRING.
+must produce a lexer-level string/escape error.
 
-Do not recursively lex the contents.
+Do NOT silently:
+
+- remove the backslash;
+- preserve the sequence unchanged;
+- interpret it like Python;
+- invent additional escapes.
+
+Example:
+
+```ars
+"hello\qworld"
+```
+
+must fail lexically.
 
 ---
 
-# Physical newlines
+# Error diagnostics
 
-Double-quoted strings are NOT multiline strings.
+Prefer a focused lexer-level error such as:
 
-This source:
+```python
+InvalidEscapeSequenceError
+```
+
+if the current lexer error architecture supports adding a small dedicated error cleanly.
+
+Otherwise extend the existing lexer error model consistently.
+
+The error should retain useful location information.
+
+Prefer the location of the backslash starting the invalid escape.
+
+Conceptually:
+
+```text
+Invalid escape sequence \q at line 1, column 7
+```
+
+Exact wording may follow existing project conventions.
+
+Do not expose raw Python exceptions.
+
+---
+
+# Backslash at EOF
+
+Example:
+
+```text
+"hello\
+```
+
+with no following character and no closing quote must fail lexically.
+
+It must not:
+
+- cause `IndexError`;
+- silently ignore the backslash;
+- produce a partial STRING.
+
+Use the existing unterminated-string/error architecture consistently.
+
+---
+
+# Backslash before physical newline
+
+Do NOT introduce source line continuation.
+
+This physical source:
+
+```text
+"hello\
+world"
+```
+
+must remain invalid.
+
+A backslash immediately followed by a physical LF or CRLF does NOT make the string multiline.
+
+ARS single/double quoted strings remain single-line lexical constructs.
+
+Do not consume a physical newline as an escape continuation.
+
+---
+
+# Escaped newline versus physical newline
+
+These are different.
+
+Valid:
+
+```text
+"hello\nworld"
+```
+
+where `\n` is two source characters.
+
+Invalid:
 
 ```text
 "hello
 world"
 ```
 
-must fail lexically.
+where an actual physical newline appears before the closing quote.
 
-Do not continue searching across physical lines for the closing quote.
-
-The same behavior must continue to apply to single-quoted strings.
+Preserve this distinction explicitly.
 
 ---
 
-# Unterminated strings
+# Comments inside escaped strings
 
-An opening double quote without a matching closing quote must produce the same kind of lexer-level string error used for single-quoted strings.
-
-Example:
-
-```text
-"hello
-```
-
-must fail.
-
-Prefer preserving the same error type and source-position semantics already introduced by TASK 008.
-
-Do not create a redundant second error class solely for double quotes.
-
-The diagnostic should identify the opening string position consistently.
-
----
-
-# CRLF
-
-Completed strings followed by CRLF must preserve existing newline normalization.
-
-Source:
-
-```text
-"one"\r\n"two"
-```
-
-Expected:
-
-```text
-STRING("one")
-NEWLINE
-STRING("two")
-EOF
-```
-
-Exactly one NEWLINE token for CRLF.
-
----
-
-# Exact contents
-
-Preserve string contents exactly.
+Existing behavior remains.
 
 Example:
 
 ```ars
-"  hello   world  "
+"-- still text\nnext"
 ```
 
-must retain:
+is one STRING.
 
-```text
-"  hello   world  "
-```
+The `--` inside the string is not a comment.
 
-as the token value contents, excluding only the outer delimiter quotes.
-
-Do not trim or normalize internal whitespace.
+The decoded `\n` does not cause comment scanning or NEWLINE token emission because it exists only in the string value.
 
 ---
 
-# Adjacent strings
+# NEWLINE token interaction
+
+This is critical.
 
 Source:
 
-```text
-"one" "two"
+```ars
+"one\ntwo"
 ```
 
 must produce:
 
 ```text
-STRING("one")
-STRING("two")
+STRING("one<decoded-newline>two")
 EOF
 ```
 
-Do not concatenate them lexically.
-
-Likewise mixed delimiters:
+It must NOT produce:
 
 ```text
-'one' "two"
+STRING("one")
+NEWLINE
+STRING("two")
 ```
 
-must produce two STRING tokens.
+because the newline exists only in the decoded value.
+
+Only physical source line endings emit:
+
+```text
+TokenType.NEWLINE
+```
 
 ---
 
-# Mixed quote tests
+# Source positions
 
-These must work:
+Escape decoding must not alter source-coordinate tracking.
+
+Example source:
+
+```text
+"ab\ncd" next
+```
+
+The source contains four characters for:
+
+```text
+ab\n
+```
+
+before `c`:
+
+```text
+a
+b
+\
+n
+```
+
+The lexer cursor must advance according to SOURCE characters, not decoded value length.
+
+Do not update source columns based on resulting decoded string length.
+
+---
+
+# Exact distinction between source and value
+
+For string scanning, keep these concepts separate:
+
+```text
+source lexeme
+decoded value
+source position
+```
+
+For example:
 
 ```ars
-"it's working"
+"a\tb"
 ```
 
-→
+Source inner text:
 
 ```text
-STRING("it's working")
+a\tb
 ```
 
-and:
+Decoded token value:
+
+```text
+a<TAB>b
+```
+
+Source cursor advancement:
+
+```text
+4 source characters inside the delimiters
+```
+
+Do not reconstruct source coordinates from decoded values.
+
+---
+
+# Recommended implementation shape
+
+Extend the existing generalized string scanner.
+
+Conceptually:
+
+```text
+consume opening delimiter
+
+value = []
+
+while not EOF:
+    char = current
+
+    if char == delimiter:
+        consume delimiter
+        return STRING(decoded value)
+
+    if char is physical newline:
+        error
+
+    if char == "\":
+        consume backslash
+
+        if EOF or physical newline:
+            error
+
+        escaped = current
+
+        decode using small explicit mapping
+
+        consume escaped character
+        append decoded value
+        continue
+
+    consume ordinary character
+    append it
+```
+
+A small explicit escape mapping is appropriate:
+
+```python
+ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
+```
+
+The exact location of this mapping may vary.
+
+Do not make it public API unnecessarily.
+
+---
+
+# Do not delegate escape decoding to Python
+
+Do NOT use approaches such as:
+
+```python
+bytes(...).decode("unicode_escape")
+```
+
+or:
+
+```python
+ast.literal_eval(...)
+```
+
+or Python source evaluation.
+
+ARS owns its string semantics.
+
+Escape decoding must be explicit and controlled by the ARS lexer.
+
+This prevents Python-specific behavior from leaking into the language.
+
+---
+
+# Unknown escape example
+
+Source:
 
 ```ars
-'status = "healthy"'
+"test\q"
 ```
 
-→ a STRING whose value is:
+must fail at the backslash/escape location.
 
-```text
-status = "healthy"
-```
-
-Do not require escaping the opposite delimiter.
+Do not accept it simply because Python or another decoder might assign it some behavior.
 
 ---
 
-# Escape sequences remain out of scope
+# No Unicode escapes yet
 
-Do NOT implement semantics for:
+Do NOT implement:
 
 ```text
-"\n"
-"\t"
-"\""
-"\\"
-'\n'
-'\''
+\u0041
+\U00000041
+\x41
+\N{...}
 ```
 
-If the current implementation treats backslash as an ordinary character until a later escape milestone, preserve that temporary behavior consistently.
+Unicode characters may still appear literally in a STRING if the existing source handling permits normal Unicode source text.
 
-Do not claim escape decoding support.
+For example:
 
-Do not add partial escape decoding.
+```ars
+"Привет"
+```
+
+may remain ordinary literal characters.
+
+But encoded escape notation is not part of this milestone.
 
 ---
 
-# f-strings remain out of scope
+# No null escape
+
+Do NOT implement:
+
+```text
+\0
+```
+
+unless explicitly required by the current ARS specification.
+
+Keep the initial escape language intentionally small.
+
+---
+
+# No octal escapes
+
+Do NOT implement:
+
+```text
+\123
+```
+
+---
+
+# No raw strings
+
+Do NOT implement:
+
+```text
+r"hello\n"
+r'...'
+```
+
+---
+
+# No f-strings
 
 Do NOT implement:
 
@@ -509,124 +707,7 @@ f"hello {name}"
 f'hello {name}'
 ```
 
-Do not reserve `f` specially as part of this task.
-
-At the current lexer level:
-
-```text
-f"hello"
-```
-
-may naturally tokenize as:
-
-```text
-IDENT("f")
-STRING("hello")
-```
-
-until the dedicated f-string/parser milestone.
-
-That is acceptable.
-
-Do not prematurely introduce an FSTRING token.
-
----
-
-# Position tracking
-
-STRING token position always points to the opening delimiter.
-
-Example:
-
-```text
-   "hello"
-```
-
-must produce STRING beginning at:
-
-```text
-line 1
-column 4
-```
-
-Example:
-
-```text
-\n  "hello"
-```
-
-must produce:
-
-```text
-NEWLINE
-STRING(...)
-EOF
-```
-
-with STRING at:
-
-```text
-line 2
-column 3
-```
-
-EOF position must remain correct.
-
----
-
-# Recommended implementation
-
-Prefer generalizing the previous single-quoted scanner.
-
-Conceptually:
-
-```text
-current character is quote delimiter
-        ↓
-remember opening line/column
-        ↓
-consume delimiter
-        ↓
-scan until matching same delimiter
-        ↓
-other quote type is ordinary content
-        ↓
-physical newline before close -> error
-EOF before close -> error
-        ↓
-consume closing delimiter
-        ↓
-emit STRING
-```
-
-Avoid duplicated source traversal logic.
-
----
-
-# Explicitly out of scope
-
-Do NOT implement:
-
-- escape decoding;
-- backslash semantics;
-- f-strings;
-- interpolation;
-- expression interpolation;
-- multiline strings;
-- triple quotes;
-- raw strings;
-- string concatenation;
-- parser;
-- AST;
-- validator;
-- interpreter;
-- runtime string methods;
-- INDENT;
-- DEDENT;
-- networking;
-- concurrency.
-
-Do not begin the next milestone.
+An `f` prefix remains outside this milestone.
 
 ---
 
@@ -641,255 +722,230 @@ tests/lexer/
 Prefer:
 
 ```text
-tests/lexer/test_double_quoted_strings.py
+tests/lexer/test_string_escapes.py
 ```
-
-or refactor shared string tests only if that remains focused and improves clarity.
 
 At minimum cover the following.
 
 ---
 
-## Basic double-quoted string
+## Newline escape
 
 Source:
 
 ```text
-"hello"
+"line1\\nline2"
 ```
 
-Expected:
+The resulting STRING value must equal Python test value:
 
-```text
-STRING("hello")
-EOF
-```
-
----
-
-## Empty string
-
-Source:
-
-```text
-""
-```
-
-Expected:
-
-```text
-STRING("")
-EOF
+```python
+"line1\nline2"
 ```
 
 ---
 
-## Internal whitespace
+## Tab escape
 
-Source:
+Source representing:
 
-```text
-"  hello   world  "
+```ars
+"key\tvalue"
 ```
 
-must preserve exact contents.
+must decode to a string containing an actual tab.
 
 ---
 
-## Position
+## Carriage return escape
 
-Source:
-
-```text
-   "hello"
-```
-
-STRING starts at:
+Verify:
 
 ```text
-line 1
-column 4
+\r
 ```
+
+decodes correctly.
 
 ---
 
-## Multiple double-quoted strings
+## Backslash escape
 
-Source:
+Source representing:
 
-```text
-"one" "two" "three"
+```ars
+"\\"
 ```
 
-Expected three STRING tokens and EOF.
+must produce STRING value containing one backslash.
 
 ---
 
-## Mixed delimiter strings
+## Escaped double quote
 
-Source:
+Source representing:
 
-```text
-'one' "two" 'three'
+```ars
+"say \"hello\""
 ```
 
-must produce three STRING tokens.
-
----
-
-## Single quote inside double string
-
-Source:
+must produce:
 
 ```text
-"it's healthy"
-```
-
-must produce one STRING containing:
-
-```text
-it's healthy
+say "hello"
 ```
 
 ---
 
-## Double quote inside single string
+## Escaped single quote
 
-Source:
+Source representing:
 
-```text
-'status = "healthy"'
+```ars
+'it\'s working'
 ```
 
-must remain one STRING.
-
----
-
-## Comment-looking content
-
-Source:
+must produce:
 
 ```text
-"-- not a comment"
-```
-
-must remain STRING content.
-
----
-
-## Real comment following string
-
-Source:
-
-```text
-"hello" -- comment\n
-```
-
-Expected:
-
-```text
-STRING("hello")
-NEWLINE
-EOF
+it's working
 ```
 
 ---
 
-## Literal-looking contents
+## Escapes in opposite delimiter styles
 
-Test at least:
-
-```text
-"443"
-"500ms"
-"92.5%"
-"#timeout"
-"true"
-```
-
-Each must emit STRING.
-
----
-
-## Newline-separated strings
-
-Source:
+Verify escape decoding remains shared for both:
 
 ```text
-"one"\n"two"
+'...'
+"..."
 ```
 
-Expected:
+---
+
+## Multiple escapes
+
+Example:
+
+```ars
+"a\tb\nc\\d"
+```
+
+Verify the complete decoded value.
+
+---
+
+## Comment marker after decoded escape
+
+Example:
+
+```ars
+"-- text\nnext"
+```
+
+must remain ONE STRING token.
+
+No NEWLINE token is emitted for decoded `\n`.
+
+---
+
+## Physical newline still invalid
+
+Source containing an actual newline inside a quoted string must still raise the unterminated-string error.
+
+---
+
+## Invalid escape
+
+At minimum test:
 
 ```text
-STRING("one")
-NEWLINE
-STRING("two")
-EOF
+\q
+\x
+\u
 ```
 
-Verify positions.
+Each must fail lexically.
+
+Do not accidentally implement them.
 
 ---
 
-## CRLF
+## Invalid escape position
 
-Source:
+Verify the lexer error points to the source position of the invalid escape consistently.
+
+---
+
+## Trailing backslash
+
+A string ending with a backslash before EOF must fail cleanly.
+
+No raw Python exception may escape.
+
+---
+
+## Escape before physical LF
+
+A backslash followed by an actual physical newline must not create line continuation.
+
+It must fail.
+
+---
+
+## Escape before CRLF
+
+Same behavior for CRLF.
+
+---
+
+## Source-position regression
+
+Verify a token following a completed string with escapes has its correct SOURCE column.
+
+Example conceptually:
 
 ```text
-"one"\r\n"two"
+"a\nb" next
 ```
 
-must emit exactly one NEWLINE.
-
----
-
-## Unterminated at EOF
-
-Source:
+The next identifier position must be based on source characters:
 
 ```text
-"hello
+"a\nb"
 ```
 
-must raise the existing string-level lexer error.
+not decoded string length.
+
+This is an important regression test.
 
 ---
 
-## Unterminated before LF
+## Existing strings regression
 
-A physical newline before the closing quote must produce an unterminated-string error.
+All previous single/double quote tests must continue passing.
 
----
-
-## Unterminated before CRLF
-
-Equivalent behavior for CRLF.
-
----
-
-## Existing single-quoted behavior
-
-All existing TASK 008 single-quoted tests must continue to pass.
-
-Explicitly verify at least:
+Especially verify:
 
 ```ars
 'hello'
-'-- text'
-'500ms'
+"hello"
+'status = "healthy"'
+"it's healthy"
 ''
+""
 ```
 
 remain unchanged.
 
 ---
 
-## Regression
+## Existing lexer regression
 
-Run the entire test suite.
+Run the full test suite.
 
-All previous lexer milestones must remain green.
+All previous milestones must remain green.
 
 ---
 
@@ -897,21 +953,22 @@ All previous lexer milestones must remain green.
 
 The task is complete when:
 
-1. `"..."` strings work.
-2. Empty double strings work.
-3. Both quote styles emit TokenType.STRING.
-4. Outer quotes are excluded from token values.
-5. Single quote is ordinary content inside double quotes.
-6. Double quote is ordinary content inside single quotes.
-7. Existing single-quoted behavior remains unchanged.
-8. Comment syntax inside strings remains text.
-9. Physical newlines remain invalid inside strings.
-10. Unterminated strings use consistent diagnostics.
-11. String scanning logic is reused/generalized rather than duplicated.
-12. No escapes were implemented.
-13. No f-string support was implemented.
-14. Full test suite passes.
-15. No next milestone was implemented.
+1. `\\` decodes correctly.
+2. `\'` decodes correctly.
+3. `\"` decodes correctly.
+4. `\n` decodes correctly.
+5. `\r` decodes correctly.
+6. `\t` decodes correctly.
+7. Escaped delimiters do not terminate strings.
+8. Unknown escapes fail lexically.
+9. Physical newlines remain forbidden inside basic strings.
+10. Escape decoding does not emit NEWLINE tokens.
+11. Source positions are based on source characters, not decoded values.
+12. Single and double strings share escape semantics.
+13. No Python escape-decoder shortcut is used.
+14. No Unicode/hex/raw/f-string support was added.
+15. Full test suite passes.
+16. No next milestone was implemented.
 
 ---
 
@@ -941,6 +998,6 @@ Any specification ambiguity discovered.
 
 ## Next milestone
 
-`Lexer: string escape sequences`
+`Lexer: punctuation and delimiters`
 
 Do not implement it.
