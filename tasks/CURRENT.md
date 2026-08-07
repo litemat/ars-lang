@@ -1,31 +1,27 @@
-# TASK 005 — Lexer: constant identifiers
+# TASK 006 — Lexer: numeric literals
 
 ## Goal
 
-Implement lexical recognition of ARS constant identifiers.
+Implement ARS numeric literals.
 
-ARS constants are declared using a leading `#`.
+This milestone implements ONLY:
 
-Example:
+- integer literals;
+- decimal floating-point literals.
+
+Examples:
 
 ```ars
-#timeout: 3s
-#servers: ['a', 'b']
+0
+1
+443
+1000
+3.14
+0.5
+92.5
 ```
 
-For this milestone, implement ONLY the lexical recognition of:
-
-```text
-#identifier
-```
-
-as:
-
-```text
-TokenType.CONSTANT_IDENT
-```
-
-Do not implement the following colon, value expressions, numbers, strings, lists, parser semantics, constant immutability, or runtime behavior yet.
+Do NOT implement arithmetic operators, negative-number syntax, ranges, percentages, durations, hexadecimal notation, scientific notation, parser semantics, or runtime arithmetic yet.
 
 ---
 
@@ -36,10 +32,10 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant constant/identifier sections of `docs/specs/ARS_0.0.1.md`
+- relevant numeric literal sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
-- all existing lexer tests
+- all current lexer tests
 
 Current implementation target remains:
 
@@ -47,88 +43,91 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Later specifications may be consulted only for architectural awareness.
+Later versions may be consulted only to avoid architectural dead ends.
 
-Do not implement later-version features.
+Do not implement later-version behavior.
 
 ---
 
-# Existing behavior
+# Existing lexer behavior
 
 The lexer currently supports:
 
 - source traversal;
-- source position tracking;
+- 1-based source positions;
 - horizontal whitespace;
-- LF and CRLF;
+- LF;
+- CRLF;
 - NEWLINE;
 - EOF;
 - `--` comments;
-- ordinary identifiers;
+- identifiers;
 - keywords;
 - `true`;
 - `false`;
 - `null`;
-- temporary lexer errors for unsupported input.
+- constant identifiers using `#name`;
+- temporary lexer errors for unsupported constructs.
 
 Preserve all existing behavior.
 
 ---
 
-# Constant identifier syntax
+# Token type
 
-A constant identifier starts with:
-
-```text
-#
-```
-
-followed immediately by a valid ARS identifier.
-
-The identifier rules remain:
+Numeric literals use the existing:
 
 ```text
-[A-Za-z_][A-Za-z0-9_]*
+TokenType.NUMBER
 ```
 
-Valid examples:
-
-```ars
-#timeout
-#default_timeout
-#servers
-#node1
-#_internal
-#HTTP2
-#_
-```
-
-Each must produce exactly ONE:
+Do not create separate token types such as:
 
 ```text
-CONSTANT_IDENT
+INTEGER
+FLOAT
+DECIMAL
 ```
 
-token.
+unless the current specification explicitly requires that change.
+
+ARS currently uses one lexical NUMBER category.
 
 ---
 
-# Token value
+# Integer literals
 
-The `#` is syntax and must NOT be part of the token value.
+Examples:
+
+```ars
+0
+1
+10
+443
+1000
+65535
+```
+
+must emit:
+
+```text
+NUMBER
+```
+
+with a Python integer as the token value.
 
 Example:
 
 ```ars
-#timeout
+443
 ```
 
 must produce conceptually:
 
 ```python
 Token(
-    TokenType.CONSTANT_IDENT,
-    "timeout",
+    TokenType.NUMBER,
+    443,
     line=1,
     column=1,
 )
@@ -138,255 +137,292 @@ NOT:
 
 ```python
 Token(
-    TokenType.CONSTANT_IDENT,
-    "#timeout",
+    TokenType.NUMBER,
+    "443",
     ...
 )
 ```
 
-The source position of the token must point to the `#`.
+The lexer is allowed to convert syntactically valid numeric literal text into its primitive numeric value.
 
 ---
 
-# Why CONSTANT_IDENT is a single token
+# Floating-point literals
 
-The existing ARS token model already defines:
-
-```text
-CONSTANT_IDENT
-```
-
-There is no standalone HASH token.
-
-Therefore:
-
-```ars
-#timeout
-```
-
-is lexically represented as:
+ARS decimal floating-point literals use:
 
 ```text
-CONSTANT_IDENT("timeout")
+digits "." digits
 ```
-
-Do not introduce a new `HASH` token.
-
-Do not modify this design during this task.
-
----
-
-# Constants versus normal identifiers
-
-These must remain distinct:
-
-```ars
-timeout
-#timeout
-```
-
-Expected:
-
-```text
-IDENT("timeout")
-CONSTANT_IDENT("timeout")
-```
-
-The leading `#` only affects the constant declaration token.
-
-Later references to the constant will use the ordinary identifier name:
-
-```ars
-#timeout: 3s
-
-print(timeout)
-```
-
-The second `timeout` will eventually lex as:
-
-```text
-IDENT("timeout")
-```
-
-Do not attempt to resolve constants lexically.
-
-The lexer does not know symbol semantics.
-
----
-
-# Keywords after
-
-A name following `#` is a constant identifier name, NOT a keyword token.
-
-Example:
-
-```ars
-#if
-#true
-#return
-```
-
-must lex as:
-
-```text
-CONSTANT_IDENT("if")
-CONSTANT_IDENT("true")
-CONSTANT_IDENT("return")
-```
-
-provided the current ARS 0.0.1 specification permits keyword-shaped constant names.
-
-IMPORTANT:
-
-If the current specification explicitly forbids reserved keywords as constant names, do not silently decide otherwise.
-
-In that case, report the ambiguity/constraint rather than inventing validation semantics.
-
-Prefer keeping lexical recognition separate from semantic validation.
-
-The lexer should generally recognize the lexical shape; later validation may reject reserved names if required.
-
----
-
-# Identifier continuation
-
-Digits are permitted after the first identifier character.
 
 Examples:
 
 ```ars
-#node1
-#http2
-#server123
+3.14
+0.5
+92.5
+100.001
 ```
 
-must each produce one CONSTANT_IDENT token.
-
----
-
-# Invalid forms
-
-A `#` not followed by a valid identifier start must NOT be silently accepted.
-
-Examples:
-
-```text
-#
-#1
-#-
-#?
-```
-
-must raise the current lexer-level error or a small specialized lexer error if this improves diagnostics without expanding scope.
-
-Do not silently skip the `#`.
-
-Do not emit an empty CONSTANT_IDENT.
-
-Do not implement numbers just to support `#1`.
-
----
-
-# Whitespace after
-
-Whitespace is NOT allowed between `#` and the identifier.
-
-Therefore:
-
-```text
-# timeout
-```
-
-must NOT be treated as:
-
-```text
-CONSTANT_IDENT("timeout")
-```
-
-The `#` must be directly attached to the name.
-
-Until a broader diagnostic system exists, raising `LexerError` is acceptable.
-
----
-
-# Comments interaction
-
-Existing comments must continue working.
+must produce `NUMBER` with a Python float value.
 
 Example:
 
 ```ars
-#timeout -- default timeout
+3.14
 ```
 
-must produce conceptually:
+conceptually:
 
-```text
-CONSTANT_IDENT("timeout")
-EOF
+```python
+Token(
+    TokenType.NUMBER,
+    3.14,
+    line=1,
+    column=1,
+)
 ```
-
-or:
-
-```text
-CONSTANT_IDENT("timeout")
-NEWLINE
-EOF
-```
-
-when a physical newline exists.
-
-Example:
-
-```ars
-#timeout--comment
-```
-
-must recognize:
-
-```text
-CONSTANT_IDENT("timeout")
-```
-
-then begin the comment at `--`.
 
 ---
 
-# Newline interaction
+# Required digits
 
-Example:
+For this milestone, a decimal literal MUST contain digits on both sides of the decimal point.
 
-```text
-"#timeout\n#servers"
+Valid:
+
+```ars
+0.5
+1.0
+92.5
 ```
 
-must produce:
+Do NOT treat these as decimal literals:
 
 ```text
-CONSTANT_IDENT("timeout")
-NEWLINE
-CONSTANT_IDENT("servers")
-EOF
+.5
+1.
+.
 ```
 
-with correct source positions.
+`.5` is intentionally not supported.
+
+ARS should prefer:
+
+```ars
+0.5
+```
+
+This also avoids ambiguity with the language's future dot-based constructs.
+
+Do not implement `DOT` tokenization merely to support invalid/trailing numeric input.
+
+---
+
+# Negative numbers
+
+The minus sign is NOT part of a numeric literal.
+
+Conceptually:
+
+```ars
+-10
+```
+
+will eventually become:
+
+```text
+MINUS
+NUMBER(10)
+```
+
+and unary minus will be handled by the parser/interpreter.
+
+Do NOT emit:
+
+```text
+NUMBER(-10)
+```
+
+from the lexer.
+
+`MINUS` tokenization itself is outside this milestone.
+
+Therefore `-10` may still fail at the unsupported `-` under the current lexer.
+
+That is correct for this task.
+
+---
+
+# Scientific notation
+
+Do NOT implement:
+
+```text
+1e3
+1E3
+1.5e4
+2e-3
+```
+
+in this milestone unless the current ARS 0.0.1 specification explicitly requires it.
+
+Do not invent scientific-notation semantics.
+
+---
+
+# Numeric separators
+
+Do NOT implement numeric separators such as:
+
+```text
+1_000
+10_000_000
+```
+
+unless explicitly required by the current specification.
+
+The existing identifier handling of `_` must not be altered to accommodate this.
+
+---
+
+# Range interaction — CRITICAL
+
+ARS later supports ranges such as:
+
+```ars
+1..1000
+2..1000 by 2
+```
+
+The numeric scanner MUST NOT consume the first dot of `..` as a decimal point.
+
+This task does NOT implement `RANGE`.
+
+However, numeric scanning must already be compatible with it.
+
+When scanning:
+
+```text
+1..1000
+```
+
+the first numeric token must be:
+
+```text
+NUMBER(1)
+```
+
+The scanner must stop BEFORE:
+
+```text
+..
+```
+
+The lexer may then raise the current unsupported-character error at the first `.` because RANGE is not implemented yet.
+
+That is acceptable for this milestone.
+
+What is NOT acceptable is interpreting the beginning as:
+
+```text
+NUMBER(1.0)
+```
+
+or consuming:
+
+```text
+1.
+```
+
+as one number.
+
+---
+
+# Decimal point decision
+
+A `.` belongs to the current number ONLY when:
+
+1. the scanner already consumed at least one digit;
+2. the next character is `.`;
+3. the character after that is a digit;
+4. the next two characters are NOT `..`.
+
+Conceptually:
+
+```text
+digits "." digits
+```
+
+is a float.
+
+But:
+
+```text
+digits ".."
+```
+
+ends the number before the first dot.
+
+---
+
+# Multiple dots
+
+Malformed sequences such as:
+
+```text
+1.2.3
+```
+
+must NOT be accepted as one NUMBER token.
+
+The lexer may recognize:
+
+```text
+NUMBER(1.2)
+```
+
+and then fail on the unsupported second `.`.
+
+Do not silently consume malformed numeric text.
+
+---
+
+# Leading zeroes
+
+Unless the current ARS specification explicitly forbids them, lexical forms such as:
+
+```ars
+00
+01
+0005
+00.5
+```
+
+may be accepted as decimal numeric literals.
+
+Do not add semantic restrictions that are not part of the current task.
+
+Their token values should still be ordinary numeric values.
+
+If the specification explicitly defines a different rule, follow it and report it.
 
 ---
 
 # Position tracking
 
-The token position is the location of `#`.
+NUMBER token position points to the FIRST digit.
 
 Example:
 
 ```text
-"   #timeout"
+"   443"
 ```
 
 must emit:
 
 ```text
-CONSTANT_IDENT("timeout")
+NUMBER(443)
 ```
 
 at:
@@ -399,23 +435,128 @@ column 4
 Example:
 
 ```text
-"\n  #servers"
+"\n  3.14"
 ```
 
-must emit:
+must produce:
 
 ```text
 NEWLINE
-CONSTANT_IDENT("servers")
+NUMBER(3.14)
 EOF
 ```
 
-with constant position:
+with the number beginning at:
 
 ```text
 line 2
 column 3
 ```
+
+EOF location must remain correct.
+
+---
+
+# Comments interaction
+
+Existing comments remain unchanged.
+
+Example:
+
+```text
+"443 -- HTTPS\n"
+```
+
+must produce:
+
+```text
+NUMBER(443)
+NEWLINE
+EOF
+```
+
+Example:
+
+```text
+"3.14--comment"
+```
+
+must produce:
+
+```text
+NUMBER(3.14)
+EOF
+```
+
+The comment begins after the number.
+
+---
+
+# Whitespace interaction
+
+Example:
+
+```text
+"1 2 3"
+```
+
+must produce:
+
+```text
+NUMBER(1)
+NUMBER(2)
+NUMBER(3)
+EOF
+```
+
+with correct positions.
+
+---
+
+# Newline interaction
+
+Example:
+
+```text
+"10\n20\n3.5"
+```
+
+must produce:
+
+```text
+NUMBER(10)
+NEWLINE
+NUMBER(20)
+NEWLINE
+NUMBER(3.5)
+EOF
+```
+
+with correct positions.
+
+---
+
+# Identifier interaction
+
+Do NOT modify identifier rules.
+
+A numeric scanner begins only when the current character is a decimal digit.
+
+Do not allow digits to become identifier-start characters.
+
+Existing:
+
+```ars
+node123
+```
+
+must remain:
+
+```text
+IDENT("node123")
+```
+
+because identifier scanning begins from `n` and consumes the later digits.
 
 ---
 
@@ -424,48 +565,51 @@ column 3
 A helper such as:
 
 ```python
-def _consume_constant_identifier(self) -> Token:
+def _consume_number(self) -> Token:
     ...
 ```
 
 is appropriate.
 
-Reuse the existing identifier character rules where possible.
-
-Do NOT duplicate identifier syntax logic unnecessarily.
-
-For example, if the lexer already has:
-
-```text
-_is_identifier_start
-_is_identifier_part
-```
-
-reuse them.
-
-Avoid creating parallel incompatible identifier scanners.
-
----
-
-# Lexing priority
-
-When the current character is:
-
-```text
-#
-```
-
-the lexer should attempt to scan a constant identifier.
+Keep it simple.
 
 Conceptually:
 
 ```text
-"#" + valid identifier
-        ↓
-CONSTANT_IDENT
+consume integer digits
+
+if next characters represent "." + digit
+and NOT "..":
+    consume "."
+    consume fractional digits
+
+convert:
+    int if no decimal point
+    float if decimal point exists
 ```
 
-No standalone `#` token exists.
+Do not use regular expressions if the existing lexer is cursor-based and a direct scanner is simpler.
+
+Preserve the lexer architecture already established.
+
+---
+
+# Error handling
+
+This task should not introduce a full diagnostic framework.
+
+Continue using the existing lexer-level error mechanism for unsupported syntax.
+
+Do not leak raw Python conversion exceptions such as:
+
+```text
+ValueError
+IndexError
+```
+
+for valid numeric literals.
+
+If an internal conversion could fail, handle it within the lexer abstraction.
 
 ---
 
@@ -473,37 +617,34 @@ No standalone `#` token exists.
 
 Do NOT implement:
 
-- colon tokenization;
-- assignment semantics;
-- constant immutability;
-- symbol tables;
-- parser constant nodes;
-- numbers;
-- floats;
-- durations;
+- negative numeric literals;
+- unary operators;
+- PLUS;
+- MINUS;
+- arithmetic expressions;
 - percentages;
-- strings;
-- lists;
-- dictionaries;
-- punctuation;
-- arithmetic operators;
-- comparison operators;
-- ranges;
-- `??`;
-- `.flags`;
-- member access;
-- INDENT;
-- DEDENT;
+- durations;
+- hexadecimal;
+- binary;
+- octal;
+- scientific notation;
+- numeric separators;
+- `.5`;
+- `1.`;
+- DOT tokenization;
+- RANGE tokenization;
+- `by`;
 - parser;
 - AST;
 - validator;
 - interpreter;
 - runtime;
+- arithmetic evaluation;
 - WARN;
 - networking;
 - concurrency.
 
-Do not start the next milestone.
+Do not begin the next milestone.
 
 ---
 
@@ -515,30 +656,132 @@ Add focused tests under:
 tests/lexer/
 ```
 
-Prefer a dedicated file such as:
+Prefer a dedicated file:
 
 ```text
-tests/lexer/test_constant_identifiers.py
+tests/lexer/test_numbers.py
 ```
 
-At minimum cover the following.
+At minimum test the following.
 
 ---
 
-## Basic constant
+## Zero
 
 Source:
 
 ```text
-"#timeout"
+"0"
 ```
 
 Expected:
 
 ```text
-CONSTANT_IDENT("timeout")
+NUMBER(0)
 EOF
 ```
+
+Assert:
+
+```python
+type(token.value) is int
+```
+
+---
+
+## Positive integers
+
+Test:
+
+```text
+"1"
+"443"
+"1000"
+"65535"
+```
+
+Each must produce NUMBER with integer value.
+
+---
+
+## Float
+
+Source:
+
+```text
+"3.14"
+```
+
+Expected:
+
+```text
+NUMBER(3.14)
+EOF
+```
+
+Assert that the value is a float.
+
+---
+
+## Fraction below one
+
+Source:
+
+```text
+"0.5"
+```
+
+Expected:
+
+```text
+NUMBER(0.5)
+EOF
+```
+
+---
+
+## Multiple numeric literals
+
+Source:
+
+```text
+"1 443 3.14 0.5"
+```
+
+Expected:
+
+```text
+NUMBER(1)
+NUMBER(443)
+NUMBER(3.14)
+NUMBER(0.5)
+EOF
+```
+
+Verify token values and positions.
+
+---
+
+## Newlines
+
+Source:
+
+```text
+"10\n20\n3.5"
+```
+
+Expected:
+
+```text
+NUMBER(10)
+NEWLINE
+NUMBER(20)
+NEWLINE
+NUMBER(3.5)
+EOF
+```
+
+Verify locations.
 
 ---
 
@@ -547,16 +790,10 @@ EOF
 Source:
 
 ```text
-"   #timeout"
+"   443"
 ```
 
-Verify:
-
-```text
-CONSTANT_IDENT("timeout")
-```
-
-starts at:
+NUMBER must begin at:
 
 ```text
 line 1
@@ -565,106 +802,18 @@ column 4
 
 ---
 
-## Underscore
-
-Sources:
-
-```text
-"#_private"
-"#default_timeout"
-"#_"
-```
-
-must form valid CONSTANT_IDENT tokens.
-
----
-
-## Digits after first character
-
-Sources:
-
-```text
-"#node1"
-"#server123"
-"#http2"
-```
-
-must form one CONSTANT_IDENT each.
-
----
-
-## Multiple constants
+## Comments
 
 Source:
 
 ```text
-"#timeout #servers #host"
+"443 -- HTTPS\n"
 ```
 
 Expected:
 
 ```text
-CONSTANT_IDENT("timeout")
-CONSTANT_IDENT("servers")
-CONSTANT_IDENT("host")
-EOF
-```
-
-Verify token positions.
-
----
-
-## Constant followed by newline
-
-Source:
-
-```text
-"#timeout\n#servers"
-```
-
-Expected:
-
-```text
-CONSTANT_IDENT("timeout")
-NEWLINE
-CONSTANT_IDENT("servers")
-EOF
-```
-
-Verify positions.
-
----
-
-## Constant and normal identifier
-
-Source:
-
-```text
-"#timeout timeout"
-```
-
-Expected:
-
-```text
-CONSTANT_IDENT("timeout")
-IDENT("timeout")
-EOF
-```
-
----
-
-## Comment after constant
-
-Source:
-
-```text
-"#timeout -- comment\n"
-```
-
-Expected:
-
-```text
-CONSTANT_IDENT("timeout")
+NUMBER(443)
 NEWLINE
 EOF
 ```
@@ -676,96 +825,180 @@ EOF
 Source:
 
 ```text
-"#timeout--comment"
+"3.14--comment"
 ```
 
 Expected:
 
 ```text
-CONSTANT_IDENT("timeout")
+NUMBER(3.14)
 EOF
 ```
 
 ---
 
-## Invalid bare hash
+## Integer versus float value
+
+Explicitly verify:
+
+```text
+1
+```
+
+uses an `int` value.
+
+And:
+
+```text
+1.0
+```
+
+uses a `float` value.
+
+Do not collapse `1.0` to integer `1`.
+
+---
+
+## Range compatibility
+
+This is an architectural regression test.
 
 Source:
 
 ```text
-"#"
+"1..1000"
 ```
 
-must raise lexer-level failure.
+RANGE itself is NOT implemented yet.
 
-Do not emit:
+The lexer is therefore allowed to raise `LexerError`.
+
+However, verify by an appropriate focused test or internal behavior that number scanning stops after:
 
 ```text
-CONSTANT_IDENT("")
+1
 ```
+
+and does NOT treat:
+
+```text
+1.
+```
+
+as a float.
+
+Do not implement RANGE simply to make this source fully tokenize.
+
+If testing a private helper would couple the tests too tightly to implementation, prefer testing the resulting error location.
+
+For:
+
+```text
+1..1000
+```
+
+the unsupported character should be the first `.` at:
+
+```text
+line 1
+column 2
+```
+
+This proves that the numeric scanner consumed only `1`.
 
 ---
 
-## Invalid numeric start
+## Leading-dot decimal unsupported
 
 Source:
 
 ```text
-"#123"
+".5"
 ```
 
-must not become a constant identifier.
+must not become NUMBER.
 
-Numeric literals are outside this milestone.
+Under the current milestone it should fail at:
+
+```text
+line 1
+column 1
+```
 
 ---
 
-## Whitespace between # and identifier
+## Trailing-dot decimal unsupported
 
 Source:
 
 ```text
-"# timeout"
+"1."
 ```
 
-must not become:
+must not be accepted as NUMBER(1.0).
+
+The scanner should produce/consume the integer portion only and then encounter unsupported `.`.
+
+Verify the lexer reports the unsupported dot at:
 
 ```text
-CONSTANT_IDENT("timeout")
+line 1
+column 2
 ```
-
-It should fail lexically under current behavior.
 
 ---
 
-## Keyword-shaped name
+## Malformed multiple dots
 
-Test at least:
+Source:
 
 ```text
-"#if"
-"#true"
+"1.2.3"
 ```
 
-If the specification has no explicit lexical prohibition, they should remain lexical CONSTANT_IDENT values rather than becoming IF/TRUE tokens.
+must not become a single NUMBER.
 
-If the specification explicitly forbids them, report that fact and follow the documented rule.
+It may consume:
 
-Do not invent parser/validator behavior.
+```text
+NUMBER(1.2)
+```
+
+before failing on the second dot.
+
+Verify the failure position if consistent with the architecture.
 
 ---
 
-## Regression tests
+## Existing identifier behavior
 
-Run the entire existing test suite.
+Ensure:
+
+```text
+"node123"
+```
+
+remains:
+
+```text
+IDENT("node123")
+EOF
+```
+
+---
+
+## Regression
+
+Run the entire test suite.
 
 All previous tests for:
 
-- tokens;
+- token model;
 - lexer foundation;
 - comments;
 - identifiers;
 - keywords;
+- constant identifiers;
 
 must continue to pass.
 
@@ -775,17 +1008,17 @@ must continue to pass.
 
 The task is complete when:
 
-1. `#name` produces one CONSTANT_IDENT.
-2. `#` is excluded from token value.
-3. Token position points to `#`.
-4. Identifier syntax is reused consistently.
-5. Digits after the first character work.
-6. Invalid bare `#` is rejected.
-7. Whitespace after `#` is rejected.
-8. Existing comments still work.
-9. Existing identifiers/keywords still work.
-10. No assignment/parser/runtime semantics were implemented.
-11. Entire test suite passes.
+1. Integer literals work.
+2. Decimal float literals work.
+3. NUMBER values use int/float rather than numeric strings.
+4. Source positions are correct.
+5. `.5` is not accepted.
+6. `1.` is not accepted as a float.
+7. Negative-number semantics are not implemented.
+8. Numeric scanning stops before future `..`.
+9. Comments continue to work.
+10. Identifiers continue to work.
+11. All tests pass.
 12. No next milestone was implemented.
 
 ---
@@ -808,14 +1041,14 @@ Exact command and result.
 
 ## Decisions
 
-Only decisions already authorized.
+Only decisions already authorized by this task/specification.
 
 ## Ambiguities
 
-Any language-design ambiguity found.
+Any language-design ambiguity discovered.
 
 ## Next milestone
 
-`Lexer: numeric literals`
+`Lexer: duration and percentage literals`
 
 Do not implement it.

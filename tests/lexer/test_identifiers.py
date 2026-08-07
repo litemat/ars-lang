@@ -123,16 +123,6 @@ def test_comment_without_separating_whitespace() -> None:
     ]
 
 
-@pytest.mark.parametrize("source", ["123", "1server"])
-def test_numeric_start_remains_unsupported(source: str) -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer(source).tokenize()
-
-    assert error.value.character == "1"
-    assert error.value.line == 1
-    assert error.value.column == 1
-
-
 def test_non_ascii_letter_is_not_an_identifier() -> None:
     with pytest.raises(LexerError) as error:
         Lexer("сервер").tokenize()

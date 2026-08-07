@@ -25,7 +25,7 @@ class Lexer:
         self._column = 1
 
     def tokenize(self) -> list[Token]:
-        """Tokenize identifiers, comments, whitespace, and physical line endings."""
+        """Tokenize numbers, identifiers, comments, whitespace, and line endings."""
 
         tokens: list[Token] = []
 
@@ -44,6 +44,8 @@ class Lexer:
                 tokens.append(self._consume_constant_identifier())
             elif self._is_identifier_start(character):
                 tokens.append(self._consume_identifier())
+            elif self._is_decimal_digit(character):
+                tokens.append(self._consume_number())
             else:
                 raise LexerError(character, self._line, self._column)
 
@@ -129,6 +131,35 @@ class Lexer:
 
         return self._source[start_index : self._index]
 
+    def _consume_number(self) -> Token:
+        start_index = self._index
+        line = self._line
+        column = self._column
+
+        while self._is_decimal_digit(self._peek()):
+            self._advance()
+
+        is_decimal = (
+            self._peek() == "."
+            and self._peek(1) != "."
+            and self._is_decimal_digit(self._peek(1))
+        )
+        if is_decimal:
+            self._advance()
+            while self._is_decimal_digit(self._peek()):
+                self._advance()
+
+        text = self._source[start_index : self._index]
+        value = float(text) if is_decimal else self._decimal_integer(text)
+        return Token(TokenType.NUMBER, value, line, column)
+
+    @staticmethod
+    def _decimal_integer(text: str) -> int:
+        value = 0
+        for character in text:
+            value = value * 10 + ord(character) - ord("0")
+        return value
+
     @staticmethod
     def _is_identifier_start(character: str | None) -> bool:
         return character is not None and (
@@ -139,6 +170,8 @@ class Lexer:
 
     @classmethod
     def _is_identifier_part(cls, character: str | None) -> bool:
-        return cls._is_identifier_start(character) or (
-            character is not None and "0" <= character <= "9"
-        )
+        return cls._is_identifier_start(character) or cls._is_decimal_digit(character)
+
+    @staticmethod
+    def _is_decimal_digit(character: str | None) -> bool:
+        return character is not None and "0" <= character <= "9"
