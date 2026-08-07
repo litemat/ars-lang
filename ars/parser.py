@@ -154,3 +154,19 @@ class Parser:
 
         self.advance()
         return expression
+
+    def parse_expression(self, min_binding_power: int = 0) -> Expression:
+        """Parse one expression through the current Pratt prefix stage."""
+
+        return self._parse_prefix()
+
+    def _parse_prefix(self) -> Expression:
+        if self.match(TokenType.LPAREN):
+            expression = self.parse_expression()
+            self.expect(
+                TokenType.RPAREN,
+                "Expected ')' after expression",
+            )
+            return expression
+
+        return self.parse_primary()

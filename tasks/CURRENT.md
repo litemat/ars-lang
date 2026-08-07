@@ -1,57 +1,44 @@
-# TASK 017 — Parser: primary literals and identifiers
+# TASK 018 — Parser: grouping and Pratt expression foundation
 
 ## Goal
 
-Implement the first real ARS grammar transformation:
+Introduce the public expression-parsing entry point and parenthesized expression grouping.
 
-```text
-Token
-    ↓
-Expression AST node
-```
+This milestone establishes the foundation on which the ARS Pratt expression parser will be built.
 
-This milestone parses ONLY basic primary expressions:
+Implement ONLY:
 
-```text
-IDENT
-NUMBER
-STRING
-TRUE
-FALSE
-NULL
-DURATION
-PERCENTAGE
-```
+- `parse_expression(...)` as the expression parser entry point;
+- parenthesized grouping using `(` and `)`;
+- recursive expression parsing inside parentheses;
+- delegation to the already implemented primary-expression parser.
 
-into the AST nodes already created by TASK 015.
-
-Examples:
+Examples that must work:
 
 ```ars
-server
 10
-3.14
+server
 "hello"
 true
-false
-null
-3s
-92.5%
+(10)
+(server)
+((10))
+("hello")
 ```
 
-This task does NOT implement:
+Do NOT implement:
 
-- operators;
-- unary expressions;
-- binary expressions;
-- parentheses/grouping;
+- unary operators;
+- binary operators;
+- arithmetic precedence;
+- comparisons;
+- logical operators;
+- null coalescing;
+- ranges;
 - function calls;
 - member access;
-- ranges;
-- null coalescing;
-- assignments;
+- indexing;
 - statements;
-- blocks;
 - Program parsing.
 
 ---
@@ -63,723 +50,636 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- primary-expression/literal sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
-- `docs/grammar/GRAMMAR.md` only where relevant
+- expression/grouping/precedence sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- relevant current parts of `docs/grammar/GRAMMAR.md`
 - `ars/tokens.py`
 - `ars/ast.py`
 - `ars/parser.py`
-- existing parser cursor tests
-- existing AST foundation tests
+- parser cursor tests
+- primary-expression parser tests
 
-Current target remains:
+Current implementation target remains:
 
 ```text
 ARS 0.0.1
 ```
 
-Do not implement features from ARS 0.0.2 or ARS 0.0.3.
+Do not implement ARS 0.0.2 or ARS 0.0.3 features.
 
 ---
 
-# Existing architecture
+# Existing parser functionality
 
-Completed layers:
+The Parser already provides cursor primitives:
 
 ```text
-SOURCE
-   ↓
-LEXER
-   ↓
-TOKENS
+current()
+peek()
+advance()
+check()
+match()
+expect()
+is_at_end()
 ```
 
 and:
 
 ```text
-AST DATA MODEL
-```
-
-Parser infrastructure currently provides token navigation such as:
-
-```text
-current
-peek
-advance
-check
-match
-expect
-is_at_end
 ParserError
 ```
 
-Preserve all existing cursor semantics.
+It also already parses basic primaries:
+
+```text
+IDENT       → Identifier
+NUMBER      → NumberLiteral
+STRING      → StringLiteral
+TRUE/FALSE  → BooleanLiteral
+NULL        → NullLiteral
+DURATION    → DurationLiteral
+PERCENTAGE  → PercentageLiteral
+```
+
+Preserve all existing behavior.
 
 ---
 
-# Goal of this parser milestone
+# Expression parser entry point
 
-Implement a parser primitive conceptually equivalent to:
+Add an expression parsing method conceptually equivalent to:
 
 ```python
-parse_primary() -> Expression
+parse_expression(min_binding_power: int = 0) -> Expression
 ```
 
-The exact method may be private:
+The exact visibility may follow existing parser conventions, but there should now be one clear expression-parsing entry point.
+
+This method will eventually become the Pratt parser.
+
+For TASK 018 its behavior is deliberately limited.
+
+Conceptually:
+
+```text
+parse_expression
+        ↓
+parse prefix/primary form
+        ↓
+Expression
+```
+
+No infix operator loop is required yet.
+
+---
+
+# Why min_binding_power exists now
+
+The upcoming Pratt parser will need recursive calls such as:
+
+```text
+parse_expression(binding_power)
+```
+
+to implement precedence and associativity.
+
+Therefore establishing a signature such as:
 
 ```python
-_parse_primary()
+parse_expression(min_binding_power: int = 0)
 ```
 
-if that better matches the current Parser architecture.
+now is appropriate.
 
-Do not create a fake complete `parse()` method merely to expose this functionality.
+However:
 
-The method consumes exactly one primary expression from the current token position and returns the corresponding AST node.
+TASK 018 does NOT assign binding powers to any operator.
+
+Do not create speculative precedence tables yet.
+
+The parameter may have no observable effect until the future binary-expression milestone.
+
+Do not fake operator handling merely to make the parameter appear used.
 
 ---
 
-# Required mapping
+# Prefix-stage concept
 
-Implement these transformations:
+The expression parser should have a clear conceptual prefix stage.
+
+For TASK 018, the valid prefix forms are only:
 
 ```text
-IDENT
-    ↓
-Identifier
-
-NUMBER
-    ↓
-NumberLiteral
-
-STRING
-    ↓
-StringLiteral
-
-TRUE / FALSE
-    ↓
-BooleanLiteral
-
-NULL
-    ↓
-NullLiteral
-
-DURATION
-    ↓
-DurationLiteral
-
-PERCENTAGE
-    ↓
-PercentageLiteral
+primary expression
+parenthesized expression
 ```
 
-No other token type is a primary expression in this milestone.
+Conceptually:
+
+```text
+parse_expression
+      ↓
+_parse_prefix
+      ├── LPAREN → grouped expression
+      └── otherwise → existing primary parser
+```
+
+Exact method names may differ.
+
+Do not implement prefix unary operators yet.
 
 ---
 
-# Identifier
+# Parenthesized grouping
 
-Token:
-
-```python
-Token(
-    TokenType.IDENT,
-    "server",
-    line=2,
-    column=5,
-)
-```
-
-must become:
-
-```python
-Identifier(
-    line=2,
-    column=5,
-    name="server",
-)
-```
-
-The parser must preserve:
-
-- exact name spelling;
-- line;
-- column.
-
-Do not normalize case.
-
----
-
-# Identifier case sensitivity
-
-These tokens remain distinct:
-
-```text
-server
-Server
-SERVER
-```
-
-The parser must produce Identifier nodes preserving those exact names.
-
-No symbol lookup occurs during parsing.
-
----
-
-# CONSTANT_IDENT is NOT an expression
-
-The lexer has:
-
-```text
-CONSTANT_IDENT
-```
-
-for declarations such as:
-
-```ars
-#timeout: 3s
-```
-
-Do NOT parse:
-
-```text
-CONSTANT_IDENT("timeout")
-```
-
-as:
-
-```text
-Identifier("timeout")
-```
-
-in this milestone.
-
-`CONSTANT_IDENT` belongs to future constant-declaration statement parsing.
-
-References to constants use normal:
-
-```ars
-timeout
-```
-
-and therefore arrive as IDENT.
-
-If `parse_primary()` sees CONSTANT_IDENT, it must fail with ParserError like any other unsupported expression-start token.
-
----
-
-# NumberLiteral
-
-NUMBER tokens already contain:
-
-```python
-int | float
-```
-
-values.
-
-Example integer token:
-
-```python
-Token(
-    TokenType.NUMBER,
-    10,
-    line=1,
-    column=1,
-)
-```
-
-becomes:
-
-```python
-NumberLiteral(
-    line=1,
-    column=1,
-    value=10,
-)
-```
-
-Example decimal token:
-
-```python
-Token(
-    TokenType.NUMBER,
-    3.14,
-    line=1,
-    column=1,
-)
-```
-
-becomes:
-
-```python
-NumberLiteral(
-    line=1,
-    column=1,
-    value=3.14,
-)
-```
-
-Do not reparse the number from source text.
-
-Do not convert float to int.
-
-Do not introduce IntegerLiteral / FloatLiteral.
-
----
-
-# StringLiteral
-
-STRING token value is already decoded by the lexer.
-
-Example source:
-
-```ars
-"hello\nworld"
-```
-
-produces a STRING token containing an actual newline character.
-
-The parser must simply transfer that value into:
-
-```text
-StringLiteral
-```
-
-Do NOT:
-
-- decode escapes again;
-- inspect the original quote delimiter;
-- preserve raw string source;
-- call Python string decoding helpers.
-
-Example:
-
-```python
-StringLiteral(
-    line=1,
-    column=1,
-    value="hello\nworld",
-)
-```
-
----
-
-# BooleanLiteral
-
-Tokens:
-
-```text
-TRUE
-FALSE
-```
-
-map to:
-
-```text
-BooleanLiteral
-```
-
-with values:
-
-```python
-True
-False
-```
-
-respectively.
-
-Example:
-
-```ars
-true
-```
-
-→
-
-```python
-BooleanLiteral(
-    line=1,
-    column=1,
-    value=True,
-)
-```
-
-Do not create separate TrueLiteral / FalseLiteral classes.
-
----
-
-# NullLiteral
-
-Token:
-
-```text
-NULL
-```
-
-maps to:
-
-```text
-NullLiteral
-```
-
-with:
-
-```python
-value=None
-```
-
-Example:
-
-```python
-NullLiteral(
-    line=1,
-    column=1,
-    value=None,
-)
-```
-
-Do not create an ARS runtime Null object.
-
-Runtime representation is not parser responsibility.
-
----
-
-# DurationLiteral
-
-Token:
-
-```text
-DURATION
-```
-
-currently contains the exact lexical value:
-
-```text
-"500ms"
-"3s"
-"0.5s"
-"5m"
-"24h"
-```
-
-The parser must preserve that exact value.
-
-Example:
-
-```python
-Token(
-    TokenType.DURATION,
-    "3s",
-    line=1,
-    column=1,
-)
-```
-
-→
-
-```python
-DurationLiteral(
-    line=1,
-    column=1,
-    value="3s",
-)
-```
-
-Do NOT convert it to:
-
-```text
-milliseconds
-seconds
-timedelta
-runtime Duration
-```
-
-yet.
-
----
-
-# PercentageLiteral
-
-Token:
-
-```text
-PERCENTAGE
-```
-
-currently preserves values such as:
-
-```text
-"80%"
-"92.5%"
-```
-
-Transfer the exact token value into:
-
-```text
-PercentageLiteral
-```
-
-Example:
-
-```python
-PercentageLiteral(
-    line=1,
-    column=1,
-    value="92.5%",
-)
-```
-
-Do not convert it to numeric percentages or ratios.
-
----
-
-# Source positions
-
-Every AST node gets its starting source position directly from the consumed token.
-
-Example:
-
-```text
-Token:
-NUMBER(443), line=4, column=9
-```
-
-must become:
-
-```text
-NumberLiteral:
-line=4
-column=9
-value=443
-```
-
-Do not use Parser cursor position after consumption to determine AST location.
-
-Capture/use the token that represents the expression.
-
----
-
-# Consumption semantics
-
-Successful primary parsing consumes exactly one token.
-
-Example stream:
-
-```text
-NUMBER(10)
-NEWLINE
-EOF
-^
-```
-
-After:
-
-```python
-node = parser.parse_primary()
-```
-
-the resulting node is NumberLiteral(10), and current token becomes:
-
-```text
-NEWLINE
-```
-
-Do NOT consume NEWLINE.
-
----
-
-# Failure semantics
-
-If the current token cannot begin one of the supported primary expressions, parsing fails.
-
-Examples:
-
-```text
-PLUS
-MINUS
-LPAREN
-COLON
-NEWLINE
-INDENT
-DEDENT
-EOF
-CONSTANT_IDENT
-FUNC
-IF
-```
-
-must not be consumed as primaries.
-
-Raise:
-
-```text
-ParserError
-```
-
-with useful source position.
-
-A diagnostic conceptually similar to:
-
-```text
-Expected expression, found PLUS at line 1, column 1
-```
-
-is appropriate.
-
-Exact wording may follow existing ParserError style.
-
----
-
-# Failed parse does not consume
-
-This invariant is important.
-
-Given:
-
-```text
-PLUS NUMBER EOF
-^
-```
-
-calling primary parsing must:
-
-1. raise ParserError;
-2. leave current token as PLUS.
-
-Do not consume invalid input before reporting failure.
-
-This will matter for future parser alternatives.
-
----
-
-# EOF primary error
-
-Calling primary parsing while current token is:
-
-```text
-EOF
-```
-
-must raise ParserError at the EOF source position.
-
-Do not:
-
-- return None;
-- return NullLiteral;
-- create an empty expression;
-- produce IndexError.
-
-EOF is not an expression.
-
----
-
-# NEWLINE is not primary
-
-NEWLINE must remain visible grammar structure.
-
-Given:
-
-```text
-NEWLINE
-NUMBER
-EOF
-```
-
-calling parse_primary at NEWLINE must fail.
-
-Do not automatically skip NEWLINE inside primary parsing.
-
-Statement/program parsing will decide when newlines may be consumed.
-
----
-
-# INDENT and DEDENT are not primary
-
-Likewise:
-
-```text
-INDENT
-DEDENT
-```
-
-must never be silently skipped by primary parsing.
-
-Block grammar will own them later.
-
----
-
-# Keywords are not identifiers
-
-Do not turn arbitrary keyword tokens into Identifier.
-
-For example:
-
-```text
-FUNC
-IF
-RETURN
-FOR
-AND
-OR
-NOT
-IS
-```
-
-are not Identifier expressions merely because their token values contain strings.
-
-The only keyword-shaped tokens supported in this milestone are literal keywords:
-
-```text
-TRUE
-FALSE
-NULL
-```
-
----
-
-# `by`, `in`, etc. remain keywords
-
-Do not parse:
-
-```text
-BY
-IN
-WHEN
-EXCEPT
-```
-
-as identifiers.
-
-Reserved words remain reserved.
-
----
-
-# No grouping yet
-
-Even though lexer supports:
-
-```text
-LPAREN
-RPAREN
-```
-
-do NOT implement:
+Source:
 
 ```ars
 (10)
 ```
 
-as a primary expression yet.
+tokens:
 
-LPAREN should cause primary parsing failure in TASK 017.
+```text
+LPAREN
+NUMBER(10)
+RPAREN
+EOF
+```
 
-Grouping belongs to a dedicated future expression-parser milestone.
+must parse into:
 
-This is intentional.
+```text
+NumberLiteral(10)
+```
+
+The parentheses themselves do NOT require a dedicated production AST node.
 
 ---
 
-# No unary expressions
+# Grouping is syntax-only
+
+Do NOT add:
+
+```text
+GroupingExpression
+ParenthesizedExpression
+ParenExpression
+```
+
+to `ars/ast.py` during this task.
+
+For ARS 0.0.1, grouping affects how expressions are parsed, not the semantic AST value.
+
+Therefore:
+
+```ars
+10
+```
+
+and:
+
+```ars
+(10)
+```
+
+produce equivalent expression trees.
+
+Likewise:
+
+```ars
+(((10)))
+```
+
+still produces a NumberLiteral.
+
+If the authoritative ARS 0.0.1 specification explicitly requires parentheses to survive in the AST, report that conflict instead of silently inventing a different design.
+
+---
+
+# Grouping algorithm
+
+Conceptually:
+
+```text
+if current token is LPAREN:
+    consume LPAREN
+
+    parse inner expression recursively
+
+    require RPAREN
+
+    return inner expression
+```
+
+Use existing cursor primitives.
+
+In particular, use the existing `expect()` / ParserError infrastructure for the closing parenthesis.
+
+Do not manually recreate parser diagnostics.
+
+---
+
+# Recursive grouping
+
+Nested grouping must work:
+
+```ars
+((10))
+```
+
+and:
+
+```ars
+(((server)))
+```
+
+The implementation should naturally recurse through `parse_expression()`.
+
+Do not hard-code a maximum grouping depth.
+
+Normal Python recursion limits are sufficient at this stage.
+
+Do not build an explicit nesting stack solely for parentheses.
+
+---
+
+# Grouped literals
+
+All existing primary expressions must work inside parentheses.
+
+Examples:
+
+```ars
+(10)
+(3.14)
+("hello")
+('hello')
+(true)
+(false)
+(null)
+(3s)
+(92.5%)
+(server)
+```
+
+Each returns the corresponding existing AST expression node.
+
+---
+
+# AST source positions
+
+Because grouping is syntax-only, the returned AST node keeps the position of the actual inner expression.
+
+Example:
+
+```ars
+(10)
+```
+
+positions:
+
+```text
+LPAREN       column 1
+NUMBER(10)   column 2
+RPAREN       column 4
+```
+
+The resulting NumberLiteral should retain:
+
+```text
+line = 1
+column = 2
+```
+
+Do NOT rewrite the NumberLiteral position to the opening parenthesis.
+
+The AST represents the expression node itself.
+
+---
+
+# Nested grouping positions
+
+Example:
+
+```ars
+((server))
+```
+
+Identifier position remains the source position of:
+
+```text
+server
+```
+
+not either opening parenthesis.
+
+No source-position reconstruction is needed.
+
+---
+
+# Consumption semantics
+
+Given:
+
+```text
+LPAREN NUMBER RPAREN NEWLINE EOF
+^
+```
+
+after:
+
+```python
+expression = parser.parse_expression()
+```
+
+the parser must leave:
+
+```text
+NEWLINE
+```
+
+as current.
+
+Exactly the complete grouped expression is consumed.
+
+Do NOT consume statement separators.
+
+---
+
+# Ordinary primaries through parse_expression
+
+The new expression entry point must also handle ungrouped primaries.
+
+Example:
+
+```text
+NUMBER(10)
+NEWLINE
+EOF
+```
+
+Calling:
+
+```python
+parse_expression()
+```
+
+must return NumberLiteral(10) and leave NEWLINE current.
+
+Do not require callers to know when to use `parse_primary()` versus `parse_expression()`.
+
+From this milestone onward, future grammar code should generally enter expression grammar through:
+
+```text
+parse_expression()
+```
+
+---
+
+# Existing primary parser
+
+Do not duplicate Token → AST logic inside `parse_expression()`.
+
+Reuse the existing primary parsing implementation.
+
+Conceptually:
+
+```text
+parse_expression
+    ↓
+prefix stage
+    ↓
+grouping OR parse_primary
+```
+
+There must remain one implementation of mappings such as:
+
+```text
+NUMBER → NumberLiteral
+STRING → StringLiteral
+```
+
+---
+
+# Empty grouping is invalid
+
+Source:
+
+```ars
+()
+```
+
+must fail.
+
+Tokens:
+
+```text
+LPAREN
+RPAREN
+EOF
+```
+
+After consuming LPAREN, the parser attempts to parse an expression.
+
+RPAREN cannot begin an expression.
+
+Raise ParserError at RPAREN.
+
+Do NOT interpret:
+
+```ars
+()
+```
+
+as:
+
+- null;
+- empty tuple;
+- empty object;
+- empty call;
+- empty grouping.
+
+Those semantics do not exist here.
+
+---
+
+# Missing closing parenthesis
+
+Source:
+
+```ars
+(10
+```
+
+must:
+
+1. consume LPAREN;
+2. parse NumberLiteral(10);
+3. encounter EOF while expecting RPAREN;
+4. raise ParserError at EOF.
+
+The diagnostic should make the missing closing parenthesis understandable.
+
+Example conceptually:
+
+```text
+Expected ')' after expression, found EOF at line 1, column 4
+```
+
+Exact wording should follow existing parser style.
+
+---
+
+# Wrong token instead of closing parenthesis
+
+Source conceptually:
+
+```ars
+(10 20)
+```
+
+tokens:
+
+```text
+LPAREN
+NUMBER(10)
+NUMBER(20)
+RPAREN
+EOF
+```
+
+The inner expression currently parses only NUMBER(10).
+
+Then grouping expects RPAREN and sees NUMBER(20).
+
+Raise ParserError at the second NUMBER.
+
+Do not silently accept adjacent expressions.
+
+Do not consume NUMBER(20) before reporting the error.
+
+---
+
+# Closing parenthesis is consumed
+
+For valid:
+
+```ars
+(10)
+```
+
+RPAREN must be consumed as part of grouping syntax.
+
+After the parse completes, current token is whatever follows the RPAREN.
+
+---
+
+# Unexpected RPAREN
+
+Calling:
+
+```python
+parse_expression()
+```
+
+while current token is:
+
+```text
+RPAREN
+```
+
+must fail with ParserError.
+
+A closing parenthesis is not itself an expression.
+
+Do not silently return from expression parsing.
+
+The caller that opened grouping is responsible for consuming the correct RPAREN.
+
+---
+
+# No implicit EOF requirement
+
+`parse_expression()` parses one expression from the current token position.
+
+It does NOT require EOF afterwards.
+
+Example:
+
+```text
+NUMBER(10)
+RPAREN
+EOF
+```
+
+Calling parse_expression at NUMBER is valid and leaves RPAREN current.
+
+This is essential for recursive grouping and future statement parsing.
+
+---
+
+# No binary operators yet
+
+Source:
+
+```ars
+1 + 2
+```
+
+tokens:
+
+```text
+NUMBER(1)
+PLUS
+NUMBER(2)
+EOF
+```
+
+Calling parse_expression in TASK 018 must return:
+
+```text
+NumberLiteral(1)
+```
+
+and leave:
+
+```text
+PLUS
+```
+
+current.
+
+Do NOT construct BinaryExpression.
+
+This behavior is intentionally temporary.
+
+---
+
+# Binary operator inside grouping
+
+Source:
+
+```ars
+(1 + 2)
+```
+
+must NOT accidentally gain binary-expression support.
+
+TASK 018 behavior:
+
+1. consume LPAREN;
+2. parse NumberLiteral(1);
+3. expect RPAREN;
+4. see PLUS;
+5. raise ParserError.
+
+This test is important.
+
+It proves grouping was added without implementing binary operators early.
+
+---
+
+# No unary operators
 
 Source:
 
@@ -787,64 +687,57 @@ Source:
 -10
 ```
 
-lexes as:
+must still fail at MINUS.
 
-```text
-MINUS
-NUMBER(10)
-```
-
-Do NOT parse it yet.
-
-At MINUS, primary parsing must fail.
-
-Unary operators belong to expression parsing.
-
-Do not manufacture:
-
-```text
-NumberLiteral(-10)
-```
-
-inside Parser.
-
----
-
-# No binary expressions
-
-Do NOT parse:
+Likewise:
 
 ```ars
-1 + 2
+(-10)
 ```
 
-as a combined expression yet.
+must fail at MINUS inside grouping.
 
-If primary parsing begins at NUMBER(1), it consumes only NUMBER(1).
-
-Current token then becomes PLUS.
-
-That is correct.
+Do not add unary parsing during this milestone.
 
 ---
 
-# No range parsing
+# No `not` prefix yet
 
-Example:
+Even though:
+
+```text
+NOT
+```
+
+exists as a token, do NOT implement:
+
+```ars
+not ready
+```
+
+yet.
+
+Logical unary parsing belongs with the unary-expression milestone.
+
+---
+
+# No ranges
+
+Source:
 
 ```ars
 1..10
 ```
 
-tokens:
+still parses only NumberLiteral(1) through `parse_expression()` and leaves RANGE current.
 
-```text
-NUMBER
-RANGE
-NUMBER
+Inside parentheses:
+
+```ars
+(1..10)
 ```
 
-Primary parsing consumes only the first NUMBER.
+must fail when grouping expects RPAREN and encounters RANGE.
 
 Do not construct RangeExpression.
 
@@ -852,195 +745,224 @@ Do not construct RangeExpression.
 
 # No null coalescing
 
-Example:
+Source:
 
 ```ars
 value ?? fallback
 ```
 
-primary parsing consumes only:
+currently returns Identifier("value") and leaves NULL_COALESCE.
 
-```text
-IDENT("value")
-```
-
-and leaves:
-
-```text
-NULL_COALESCE
-```
-
-for a future expression parser.
-
----
-
-# No member access
-
-Example:
+Inside:
 
 ```ars
-response.data
+(value ?? fallback)
 ```
 
-primary parsing consumes only:
-
-```text
-IDENT("response")
-```
-
-and leaves:
-
-```text
-DOT
-```
-
-Do not construct MemberExpression.
+must fail on NULL_COALESCE while expecting RPAREN.
 
 ---
 
-# No function call
+# No calls
 
-Example:
+Source:
 
 ```ars
 print("hello")
 ```
 
-primary parsing consumes only:
+still parses only:
 
 ```text
-IDENT("print")
+Identifier("print")
 ```
 
-and leaves:
+and leaves LPAREN.
 
-```text
-LPAREN
-```
+Do NOT confuse postfix call parentheses with grouping parentheses.
 
-Call expression parsing belongs later.
+Important distinction:
 
----
-
-# No list literal
-
-Lexer supports brackets, but TASK 017 does NOT define:
+At the beginning of an expression:
 
 ```ars
-[1, 2, 3]
+(10)
 ```
 
-as an AST expression.
+LPAREN represents grouping.
 
-Do not add ListLiteral now.
+After an already parsed expression:
 
-LBRACKET must fail when directly passed to primary parsing.
+```ars
+print(...)
+```
+
+LPAREN will later represent call syntax.
+
+Postfix parsing is NOT implemented yet.
 
 ---
 
-# No object/dictionary literal
+# No member access
 
-Do not parse:
+Source:
+
+```ars
+response.data
+```
+
+still parses Identifier("response") and leaves DOT.
+
+---
+
+# No lists
+
+Source beginning:
+
+```ars
+[1, 2]
+```
+
+must still fail at LBRACKET.
+
+Do not add collection literal grammar.
+
+---
+
+# Error behavior
+
+Reuse:
 
 ```text
-{
-}
+ParserError
 ```
 
-into any AST structure.
+for all syntax failures.
 
----
-
-# Recommended implementation shape
-
-Keep the implementation explicit.
-
-A simple structure conceptually like:
-
-```python
-token = self.current()
-
-if token.type is TokenType.IDENT:
-    self.advance()
-    return Identifier(...)
-
-if token.type is TokenType.NUMBER:
-    self.advance()
-    return NumberLiteral(...)
-
-...
-```
-
-is perfectly acceptable.
-
-A small mapping may also be used if it remains readable.
-
-Do not create a generic AST factory framework.
-
----
-
-# Do not put parsing logic into AST nodes
-
-Avoid:
-
-```python
-Identifier.from_token(token)
-NumberLiteral.from_token(token)
-```
-
-if this begins moving parser responsibility into AST classes.
-
-Parser owns token → AST translation.
-
-AST remains passive data.
-
----
-
-# Do not modify lexer behavior
-
-All token values required by this milestone are already provided by the lexer.
-
-If primary parsing reveals a lexer bug, report/fix only an actual violation of the existing completed lexer contract.
-
-Do not change lexical syntax as part of this task.
-
----
-
-# Type assumptions
-
-Parser may rely on lexer token contracts:
+Do not add a separate:
 
 ```text
-IDENT       -> str
-NUMBER      -> int | float
-STRING      -> str
-TRUE        -> True
-FALSE       -> False
-NULL        -> None
-DURATION    -> str
-PERCENTAGE  -> str
+GroupingError
+ParenthesesError
+ExpressionError
 ```
 
-Do not create a large runtime type-validation system inside Parser.
+type.
 
-Tests constructing tokens directly should respect those contracts.
+ParserError already exists to represent parser-stage failures.
 
 ---
 
-# ParserError reuse
+# Failed prefix parse
 
-Reuse the ParserError infrastructure implemented in TASK 016.
+For an unsupported expression-start token, do not consume it before raising ParserError.
 
-Do not introduce:
+Example:
 
 ```text
-PrimaryExpressionError
-LiteralParserError
+MINUS NUMBER EOF
+^
 ```
 
-unless existing architecture clearly demands it.
+must remain at MINUS after failure.
 
-One parser diagnostic type is sufficient.
+---
+
+# Group failure does not require rollback
+
+Once the parser has successfully recognized and consumed an opening LPAREN, the parser is committed to grouping.
+
+If parsing inside the grouping later fails, full cursor rollback to the original LPAREN is NOT required.
+
+Example:
+
+```ars
+()
+```
+
+may leave the cursor at RPAREN when ParserError is raised.
+
+Likewise:
+
+```ars
+(10
+```
+
+may leave the cursor at EOF.
+
+Transactional parser rollback is not part of this architecture.
+
+Do not add snapshots/backtracking infrastructure.
+
+---
+
+# Pratt foundation
+
+This milestone establishes the API that future Pratt parsing will extend.
+
+Future conceptual architecture:
+
+```text
+parse_expression(min_bp)
+    ↓
+parse prefix expression
+    ↓
+left expression
+    ↓
+while current token is a supported infix/postfix operator
+      and operator binding power permits:
+        consume operator
+        parse right side
+        build AST
+    ↓
+return left
+```
+
+TASK 018 implements only the first portion:
+
+```text
+parse expression
+    ↓
+parse prefix/primary/grouping
+    ↓
+return expression
+```
+
+Do not implement the future infix loop yet unless it is literally empty/no-op and adds clear value.
+
+Prefer the simplest code that can be extended in TASK 019/020.
+
+---
+
+# No precedence table yet
+
+Do NOT define speculative mappings such as:
+
+```text
+PLUS = 10
+STAR = 20
+EQ = 5
+RANGE = ...
+NULL_COALESCE = ...
+```
+
+Binding-power decisions belong to the operator milestones where their interactions can be tested explicitly.
+
+---
+
+# No BinaryExpression AST yet
+
+Do NOT add:
+
+```text
+BinaryExpression
+UnaryExpression
+GroupingExpression
+```
+
+to production AST in this task.
+
+AST expansion will happen alongside the grammar that actually uses those nodes.
 
 ---
 
@@ -1055,458 +977,413 @@ tests/parser/
 Prefer:
 
 ```text
-tests/parser/test_primary_expressions.py
+tests/parser/test_expression_grouping.py
 ```
 
-Do not mix these tests into parser cursor tests.
+Do not replace existing primary/cursor tests.
 
 ---
 
 # Required tests
 
-## Identifier
+## Ungrouped primary through expression entry point
 
-Given IDENT token:
+Test:
 
-```text
+```ars
+10
+```
+
+through `parse_expression()`.
+
+Verify NumberLiteral(10).
+
+---
+
+## Identifier through expression entry point
+
+Test:
+
+```ars
 server
 ```
 
-verify resulting node is:
+Verify Identifier.
 
-```text
-Identifier
+---
+
+## Grouped integer
+
+Source:
+
+```ars
+(10)
 ```
 
-with exact:
+Verify NumberLiteral(10).
 
-```text
-name
-line
-column
+---
+
+## Grouped identifier
+
+Source:
+
+```ars
+(server)
+```
+
+Verify Identifier("server").
+
+---
+
+## Grouped string
+
+Source:
+
+```ars
+("hello")
+```
+
+Verify StringLiteral("hello").
+
+---
+
+## Grouped boolean
+
+Test:
+
+```ars
+(true)
+```
+
+and/or:
+
+```ars
+(false)
 ```
 
 ---
 
-## Identifier consumption
+## Grouped null
+
+Test:
+
+```ars
+(null)
+```
+
+---
+
+## Grouped duration
+
+Test:
+
+```ars
+(3s)
+```
+
+---
+
+## Grouped percentage
+
+Test:
+
+```ars
+(92.5%)
+```
+
+---
+
+## Nested grouping
+
+Source:
+
+```ars
+(((10)))
+```
+
+must return NumberLiteral(10).
+
+---
+
+## Deep mixed primary grouping
+
+Test something such as:
+
+```ars
+((server))
+```
+
+and verify exact identifier name.
+
+---
+
+## Grouping does not introduce AST wrapper
+
+Verify grouped:
+
+```ars
+(10)
+```
+
+returns NumberLiteral directly.
+
+Do not expect a GroupingExpression node.
+
+---
+
+## Inner source position
+
+Using:
+
+```ars
+(10)
+```
+
+verify NumberLiteral starts at the NUMBER token position:
+
+```text
+line 1
+column 2
+```
+
+not LPAREN column 1.
+
+---
+
+## Exact grouped consumption
 
 Given:
 
 ```text
-IDENT
+(10)
 NEWLINE
 EOF
 ```
 
-after parsing Identifier, current token must be NEWLINE.
-
-Exactly one token consumed.
+after parse_expression current must be NEWLINE.
 
 ---
 
-## Identifier case preservation
+## Empty grouping
 
-Verify:
+Source:
 
-```text
-server
-Server
-SERVER
+```ars
+()
 ```
 
-produce distinct Identifier names.
+must raise ParserError at RPAREN.
 
 ---
 
-## Integer NumberLiteral
+## Missing RPAREN at EOF
 
-NUMBER with value:
+Source:
 
-```python
-10
+```ars
+(10
 ```
 
-must produce NumberLiteral whose value is integer 10.
+must raise ParserError at EOF.
 
 ---
 
-## Float NumberLiteral
+## Wrong token before closing parenthesis
 
-NUMBER:
+Source:
 
-```python
-3.14
+```ars
+(10 20)
 ```
 
-must preserve float value.
+must fail at the second NUMBER.
 
 ---
 
-## Number type distinction
+## Unexpected RPAREN
 
-Verify:
-
-```python
-1
-```
-
-remains `int`.
-
-And:
-
-```python
-1.0
-```
-
-remains `float`.
-
-Do not collapse them.
+Calling parse_expression with RPAREN current must fail without treating RPAREN as an expression.
 
 ---
 
-## StringLiteral
-
-STRING token with:
-
-```python
-"hello"
-```
-
-maps correctly.
-
----
-
-## Decoded StringLiteral
-
-STRING token containing actual:
-
-```python
-"hello\nworld"
-```
-
-must be preserved exactly.
-
-No second escape decoding.
-
----
-
-## TRUE
-
-TRUE token maps to:
-
-```text
-BooleanLiteral(True)
-```
-
----
-
-## FALSE
-
-FALSE token maps to:
-
-```text
-BooleanLiteral(False)
-```
-
----
-
-## NULL
-
-NULL token maps to:
-
-```text
-NullLiteral(None)
-```
-
----
-
-## DurationLiteral
-
-Test at least:
-
-```text
-3s
-500ms
-0.5s
-```
-
-Exact lexical value must be preserved.
-
----
-
-## PercentageLiteral
-
-Test:
-
-```text
-80%
-92.5%
-```
-
-Exact lexical value must be preserved.
-
----
-
-## Source positions
-
-Use nontrivial source positions such as:
-
-```text
-line=7
-column=13
-```
-
-and verify resulting node retains them exactly.
-
----
-
-## AST hierarchy
-
-Verify returned objects are:
-
-```text
-Expression
-Node
-```
-
-through the existing AST hierarchy.
-
-Literal results must also be:
-
-```text
-Literal
-```
-
-where appropriate.
-
----
-
-## Unsupported PLUS
-
-At:
-
-```text
-PLUS
-```
-
-primary parsing must raise ParserError.
-
----
-
-## Unsupported MINUS
-
-MINUS must fail.
-
-This proves negative-number parsing was not implemented accidentally.
-
----
-
-## Unsupported LPAREN
-
-LPAREN must fail.
-
-This proves grouping was not implemented prematurely.
-
----
-
-## Unsupported NEWLINE
-
-NEWLINE must fail without being skipped.
-
----
-
-## Unsupported INDENT
-
-INDENT must fail.
-
----
-
-## Unsupported DEDENT
-
-DEDENT must fail.
-
----
-
-## Unsupported keyword
-
-Test at least:
-
-```text
-IF
-FUNC
-RETURN
-```
-
-They must not become Identifier nodes.
-
----
-
-## CONSTANT_IDENT rejected
-
-A CONSTANT_IDENT token must NOT become Identifier.
-
-It must raise ParserError.
-
----
-
-## EOF rejected
-
-Calling primary parser at EOF must raise ParserError with EOF position.
-
----
-
-## Failure does not consume
+## Extra RPAREN remains outside expression
 
 Given:
 
 ```text
-PLUS
-NUMBER
-EOF
+10)
 ```
 
-after failed primary parsing:
+parse_expression parses NUMBER(10) and leaves RPAREN.
 
-```text
-current == PLUS
-```
-
-must still be true.
+It does not validate the entire token stream.
 
 ---
 
-## Only one primary consumed
+## Binary expression not implemented
 
-Given:
+Source:
 
-```text
-NUMBER(1)
-PLUS
-NUMBER(2)
-EOF
+```ars
+1 + 2
 ```
 
-parsing one primary returns NumberLiteral(1) and leaves current token at PLUS.
-
-Do not parse the binary expression.
+must parse only NumberLiteral(1) and leave PLUS current.
 
 ---
 
-## Range is not consumed
+## Binary expression inside grouping rejected
 
-Given:
+Source:
 
-```text
-NUMBER(1)
-RANGE
-NUMBER(10)
-EOF
+```ars
+(1 + 2)
 ```
 
-primary parsing consumes only NUMBER(1).
+must raise ParserError when grouping encounters PLUS instead of RPAREN.
+
+This ensures binary parsing was NOT introduced.
 
 ---
 
-## Member access is not consumed
+## Unary expression still rejected
 
-Given:
+Source:
 
-```text
-IDENT("response")
-DOT
-IDENT("data")
-EOF
+```ars
+-10
 ```
 
-primary parsing returns Identifier("response") and leaves DOT current.
+must fail at MINUS.
 
 ---
 
-## Call syntax is not consumed
+## Unary inside grouping rejected
 
-Given:
+Source:
 
-```text
-IDENT("print")
-LPAREN
-STRING
-RPAREN
-EOF
+```ars
+(-10)
 ```
 
-primary parsing returns Identifier("print") and leaves LPAREN.
+must fail at MINUS.
+
+---
+
+## Range not implemented
+
+Source:
+
+```ars
+1..10
+```
+
+must parse only NumberLiteral(1) and leave RANGE.
+
+---
+
+## Range inside grouping rejected
+
+Source:
+
+```ars
+(1..10)
+```
+
+must fail before completing grouping.
+
+---
+
+## Null coalescing not implemented
+
+Source:
+
+```ars
+value ?? fallback
+```
+
+must parse only Identifier("value") and leave NULL_COALESCE.
+
+---
+
+## Call not implemented
+
+Source:
+
+```ars
+print("hello")
+```
+
+must parse only Identifier("print") and leave LPAREN.
+
+---
+
+## Member access not implemented
+
+Source:
+
+```ars
+response.data
+```
+
+must parse only Identifier("response") and leave DOT.
 
 ---
 
 # Lexer → Parser → AST integration
 
-Add several small integration tests using the real Lexer.
+Use the real Lexer for several grouping cases.
 
-Example:
+At minimum:
 
 ```ars
-443
+(443)
 ```
 
 must flow:
 
 ```text
-source
+SOURCE
  ↓
-NUMBER token
+LPAREN NUMBER RPAREN EOF
+ ↓
+Parser
  ↓
 NumberLiteral(443)
 ```
 
-Example:
+Also test nested grouping from real source:
 
 ```ars
-"hello\nworld"
+((true))
 ```
 
-must flow to a StringLiteral with decoded newline.
-
-Example:
-
-```ars
-92.5%
-```
-
-must flow to PercentageLiteral("92.5%").
-
-Example:
-
-```ars
-server
-```
-
-must flow to Identifier("server").
-
-These tests should demonstrate layer integration without adding full program parsing.
+and one grouped string.
 
 ---
 
-# Existing cursor regression
+# Existing parser regression
 
-All TASK 016 parser cursor tests must remain green.
+All cursor tests and primary-expression tests must remain green.
 
-Primary parsing should use existing cursor primitives rather than bypassing cursor semantics unnecessarily.
+Do not change their semantics to accommodate grouping.
 
 ---
 
 # Existing AST regression
 
-All AST foundation tests remain green.
+AST foundation tests remain green.
 
-Do not change existing node semantics merely to simplify Parser implementation.
+No new production AST node is required in this task.
 
 ---
 
 # Existing lexer regression
 
-Run the full test suite.
+Full lexer suite remains green.
 
-Completed lexical functionality must remain unchanged.
+Parser grouping must rely entirely on existing LPAREN/RPAREN tokens.
 
 ---
 
@@ -1514,44 +1391,41 @@ Completed lexical functionality must remain unchanged.
 
 Do NOT implement:
 
-- complete `parse()`;
-- Program parsing;
-- statement parsing;
-- ExpressionStatement;
-- assignment;
-- constant declaration;
-- parentheses/grouping;
-- unary expressions;
-- binary expressions;
-- arithmetic precedence;
+- UnaryExpression;
+- BinaryExpression;
+- GroupingExpression;
+- arithmetic;
+- precedence tables;
+- associativity;
 - comparisons;
-- boolean operators;
+- `and`;
+- `or`;
+- `not`;
 - `is`;
 - `in`;
-- RangeExpression;
-- NullCoalesceExpression;
-- CallExpression;
-- MemberExpression;
-- index expressions;
-- lists;
-- dictionaries;
-- function declarations;
+- null coalescing;
+- ranges;
+- calls;
+- member access;
+- indexing;
+- list literals;
+- dictionary literals;
+- Program parsing;
+- statements;
+- assignments;
+- constant declarations;
+- blocks;
+- functions;
 - return;
-- if/elif/else;
-- for;
-- loop;
-- break;
-- continue;
+- if;
+- loops;
 - collect;
 - except;
 - when;
 - parser recovery;
 - validator;
 - interpreter;
-- runtime;
-- WARN;
-- networking;
-- concurrency.
+- runtime.
 
 Do not implement the next milestone.
 
@@ -1561,24 +1435,23 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. IDENT parses to Identifier.
-2. NUMBER parses to NumberLiteral.
-3. STRING parses to StringLiteral.
-4. TRUE/FALSE parse to BooleanLiteral.
-5. NULL parses to NullLiteral.
-6. DURATION parses to DurationLiteral.
-7. PERCENTAGE parses to PercentageLiteral.
-8. source positions transfer correctly.
-9. exact token values are preserved.
-10. successful primary parsing consumes exactly one token.
-11. unsupported expression starts raise ParserError.
-12. failed primary parsing does not consume.
-13. NEWLINE/INDENT/DEDENT remain visible.
-14. CONSTANT_IDENT is not treated as Identifier.
-15. operators/grouping/postfix syntax are not parsed.
-16. Lexer → Parser → AST integration works for individual primaries.
-17. full test suite passes.
-18. no next-stage expression grammar was implemented.
+1. `parse_expression()` exists as the expression grammar entry point.
+2. existing primaries parse through it.
+3. `(expression)` grouping works for currently supported primaries.
+4. nested grouping works.
+5. grouping recursively uses expression parsing.
+6. parentheses are consumed correctly.
+7. no GroupingExpression production node was added.
+8. inner AST source position is preserved.
+9. empty grouping fails.
+10. missing RPAREN fails with ParserError.
+11. incorrect token before RPAREN fails.
+12. unary operators remain unsupported.
+13. binary operators remain unsupported.
+14. ranges/null-coalescing/calls/member access remain unsupported.
+15. existing parser cursor and primary tests pass.
+16. full project test suite passes.
+17. no next-stage operator grammar was implemented.
 
 ---
 
@@ -1588,7 +1461,7 @@ Report:
 
 ## Implemented
 
-Exact Token → AST mappings added.
+Exact expression/grouping behavior added.
 
 ## Files changed
 
@@ -1598,19 +1471,13 @@ Exact files changed.
 
 Exact command and result.
 
-## Parser behavior
+## Pratt foundation
 
-Confirm which primary token types are accepted and that exactly one token is consumed.
+Explain briefly how the new expression entry point can be extended by later prefix/infix parsing.
 
-## Integration
+## Grouping semantics
 
-Confirm representative:
-
-```text
-SOURCE → LEXER → TOKEN → PARSER → AST
-```
-
-cases tested.
+Confirm parentheses are syntax-only and do not create a GroupingExpression AST node.
 
 ## Decisions
 
@@ -1618,7 +1485,7 @@ Only decisions authorized by this task.
 
 ## Ambiguities
 
-Any primary-expression ambiguity found in ARS 0.0.1.
+Any ARS 0.0.1 grouping/expression ambiguity discovered.
 
 ## Current pipeline
 
@@ -1627,13 +1494,16 @@ SOURCE → LEXER → TOKENS ✅
 AST FOUNDATION ✅
 PARSER CURSOR ✅
 PRIMARY EXPRESSIONS ✅
-FULL EXPRESSION PARSER ❌
-STATEMENT PARSER ❌
+GROUPING ✅
+PRATT ENTRY POINT ✅
+UNARY EXPRESSIONS ❌
+INFIX EXPRESSIONS ❌
+STATEMENTS ❌
 INTERPRETER ❌
 ```
 
 ## Next milestone
 
-`Parser: grouping and Pratt expression foundation`
+`Parser: unary expressions`
 
 Do not implement it.
