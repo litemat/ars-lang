@@ -399,7 +399,3 @@ def test_parse_expression_keeps_partial_composition_behavior() -> None:
 
     assert parser.parse_expression() == identifier("values", 1)
     assert parser.current().type is TokenType.LBRACKET
-
-
-def test_program_and_block_parsing_are_not_implemented() -> None:
-    assert not hasattr(Parser, "parse_program")

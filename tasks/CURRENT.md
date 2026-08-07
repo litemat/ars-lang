@@ -1,47 +1,57 @@
-# TASK 026 — Parser: constant declarations
+# TASK 027 — Parser: Program and NEWLINE handling
 
 ## Goal
 
-Implement ARS constant declaration statements.
+Implement whole-program parsing for the currently supported top-level ARS statement subset.
 
-Syntax:
+Add:
 
-```ars
-#name: expression
+```python
+parse_program() -> Program
 ```
 
-Examples:
+The parser must now be able to consume a complete ARS source token stream containing:
+
+- assignment statements;
+- constant declarations;
+- expression statements;
+- blank lines;
+- comment-only lines as represented by lexer NEWLINE tokens;
+- optional final newline;
+- EOF.
+
+Example:
 
 ```ars
 #limit: 10
-#timeout: 3s
-#host: "api.example.com"
-#enabled: true
-#ports: 1..100 by 2
-#fallback: config.timeout ?? 3s
+
+value: 5
+result: value * 2
+
+print(result)
 ```
 
-This milestone adds:
+must produce conceptually:
 
-- `ConstantDeclaration` AST node;
-- parser dispatch for `CONSTANT_IDENT`;
-- required COLON;
-- full expression RHS;
-- normal statement-boundary validation.
+```text
+Program
+├── ConstantDeclaration("limit", 10)
+├── AssignmentStatement("value", 5)
+├── AssignmentStatement("result", value * 2)
+└── ExpressionStatement(print(result))
+```
 
-Do NOT implement constant runtime semantics yet.
+This milestone does NOT implement blocks or new statement kinds.
 
 Do NOT implement:
 
-- duplicate-constant checks;
-- constant reassignment checks;
-- scope lookup;
-- Program parsing;
-- NEWLINE consumption;
-- blocks;
-- functions;
+- INDENT/DEDENT block parsing;
 - `if`;
-- interpreter/runtime execution.
+- functions;
+- return;
+- loops;
+- validator;
+- interpreter.
 
 ---
 
@@ -52,760 +62,845 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- constant/declaration/scope syntax sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- program/statement/newline sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
 - relevant current parts of `docs/grammar/GRAMMAR.md`
 - `ars/tokens.py`
 - `ars/ast.py`
 - `ars/parser.py`
-- current statement tests
-- current AST tests
+- current statement/parser tests
+- current lexer NEWLINE/indentation tests
 
-Current implementation target remains:
+Current target remains:
 
 ```text
 ARS 0.0.1
 ```
 
-Do not implement behavior from later language versions.
+Do not implement later-version features.
 
 ---
 
-# Existing statement grammar
+# Existing statement support
 
-The parser currently supports:
+Parser currently supports individual:
 
 ```text
-IDENT COLON expression
-    ↓
 AssignmentStatement
+ConstantDeclaration
+ExpressionStatement
+```
+
+through:
+
+```python
+parse_statement()
+```
+
+`parse_statement()` currently:
+
+- parses exactly one statement;
+- validates that the following token is NEWLINE or EOF;
+- does NOT consume NEWLINE.
+
+Preserve this behavior.
+
+---
+
+# Program AST
+
+The existing:
+
+```text
+Program
+```
+
+AST node is now used by the Parser for the first time.
+
+Its:
+
+```text
+statements
+```
+
+must be an immutable ordered collection, preferably the existing:
+
+```python
+tuple[Statement, ...]
+```
+
+design.
+
+Do not mutate a Program after construction.
+
+---
+
+# Program source position
+
+Program represents the entire source unit.
+
+Use:
+
+```text
+line = 1
+column = 1
+```
+
+for Program.
+
+This remains true even if the source starts with blank lines or comments.
+
+Example:
+
+```ars
+
+
+value: 10
+```
+
+still produces:
+
+```text
+Program(line=1, column=1, ...)
+```
+
+Do not set Program position to the first statement.
+
+If the authoritative ARS 0.0.1 specification explicitly defines a different Program source position, report the conflict.
+
+---
+
+# parse_program()
+
+Add:
+
+```python
+parse_program() -> Program
+```
+
+as the whole-source grammar entry point.
+
+Conceptually:
+
+```text
+skip leading NEWLINEs
+
+while current != EOF:
+    parse one statement
+    append it
+
+    consume statement-separating NEWLINEs
+
+return Program(...)
+```
+
+Keep implementation small and explicit.
+
+---
+
+# Ownership of NEWLINE
+
+This milestone establishes a clear responsibility split:
+
+```text
+parse_statement()
+    parses statement content
+    validates boundary
+    does NOT consume NEWLINE
+
+parse_program()
+    owns top-level NEWLINE consumption
+```
+
+Do not change `parse_statement()` to skip or consume NEWLINE automatically.
+
+This separation is required for future block parsing.
+
+---
+
+# Leading blank lines
+
+Source:
+
+```ars
+
+
+value: 10
+```
+
+must parse successfully.
+
+Leading NEWLINE tokens are ignored by Program parsing.
+
+Result:
+
+```text
+Program
+└── AssignmentStatement("value", 10)
+```
+
+No EmptyStatement nodes.
+
+---
+
+# Blank lines between statements
+
+Source:
+
+```ars
+a: 1
+
+
+b: 2
+```
+
+must produce exactly two statements.
+
+The blank physical lines do not create AST nodes.
+
+---
+
+# Trailing blank lines
+
+Source:
+
+```ars
+a: 1
+
+
+```
+
+must still produce exactly one AssignmentStatement.
+
+Trailing NEWLINE tokens are consumed before EOF.
+
+---
+
+# Empty source
+
+Source:
+
+```text
+""
+```
+
+must produce:
+
+```python
+Program(
+    line=1,
+    column=1,
+    statements=(),
+)
+```
+
+No ParserError.
+
+---
+
+# Source containing only NEWLINEs
+
+Example:
+
+```text
+"\n\n\n"
+```
+
+must produce an empty Program.
+
+---
+
+# Comment-only source
+
+Comments are removed by Lexer but their physical line endings may remain as NEWLINE tokens.
+
+Example:
+
+```ars
+-- comment
+-- another comment
+```
+
+must produce:
+
+```text
+Program(statements=())
+```
+
+according to existing lexer comment/NEWLINE behavior.
+
+Parser must not reimplement comment scanning.
+
+---
+
+# Comments between statements
+
+Example:
+
+```ars
+a: 1
+
+-- explanation
+-- another comment
+
+b: 2
+```
+
+must produce only:
+
+```text
+AssignmentStatement("a", ...)
+AssignmentStatement("b", ...)
+```
+
+No comment AST nodes.
+
+---
+
+# Statement order
+
+Preserve exact source order.
+
+Example:
+
+```ars
+#limit: 10
+value: 1
+print(value)
+result: value + 1
+```
+
+Program statements must remain:
+
+```text
+1. ConstantDeclaration
+2. AssignmentStatement
+3. ExpressionStatement
+4. AssignmentStatement
+```
+
+Do not sort/group by statement type.
+
+---
+
+# Program statement tuple
+
+Construct the final AST using an immutable ordered tuple.
+
+Conceptually:
+
+```python
+Program(
+    line=1,
+    column=1,
+    statements=tuple(statements),
+)
+```
+
+A temporary local list during parsing is fine.
+
+Do not expose a mutable list as the final AST collection.
+
+---
+
+# Single statement program
+
+Source:
+
+```ars
+value: 10
+```
+
+must parse to Program containing exactly one statement.
+
+Works both:
+
+- with final newline;
+- without final newline.
+
+---
+
+# Final newline optional
+
+These must produce equivalent Program ASTs:
+
+```text
+"value: 10"
 ```
 
 and:
 
 ```text
-expression
-    ↓
-ExpressionStatement
+"value: 10\n"
 ```
 
-Examples:
+except source-position details already encoded in tokens where relevant.
 
-```ars
-value: 10
-print("hello")
-value = 10
-```
-
-Preserve all existing behavior.
+Program statement structure must be equivalent.
 
 ---
 
-# New AST node
-
-Add:
-
-```text
-ConstantDeclaration
-```
-
-deriving from:
-
-```text
-Statement
-```
-
-Conceptual structure:
-
-```python
-ConstantDeclaration(
-    line: int,
-    column: int,
-    name: str,
-    value: Expression,
-)
-```
+# Multiple statements
 
 Example:
-
-```ars
-#timeout: 3s
-```
-
-becomes:
-
-```text
-ConstantDeclaration
-├── name = "timeout"
-└── value = DurationLiteral("3s")
-```
-
----
-
-# Constant name representation
-
-The lexer already produces:
-
-```python
-Token(
-    TokenType.CONSTANT_IDENT,
-    "timeout",
-    line=...,
-    column=...,
-)
-```
-
-for source:
-
-```ars
-#timeout
-```
-
-Therefore store:
-
-```text
-name = "timeout"
-```
-
-in ConstantDeclaration.
-
-Do NOT store:
-
-```text
-"#timeout"
-```
-
-unless the existing lexer contract unexpectedly includes `#` in the token value.
-
-Do not reconstruct the source spelling manually.
-
-Use the token's semantic value.
-
----
-
-# Source position
-
-ConstantDeclaration begins at the `#`.
-
-The lexer positions CONSTANT_IDENT at the start of the lexical construct.
-
-Therefore:
-
-```ars
-#timeout: 3s
-^
-```
-
-the ConstantDeclaration's:
-
-```text
-line
-column
-```
-
-come directly from the CONSTANT_IDENT token.
-
-Do not use the name characters after `#` as a different starting position.
-
----
-
-# Exact name preservation
-
-Do not normalize names.
-
-These remain distinct syntactically:
-
-```ars
-#limit: 1
-#Limit: 2
-#LIMIT: 3
-```
-
-Store the exact lexer token value.
-
----
-
-# Parser dispatch
-
-Extend:
-
-```text
-parse_statement()
-```
-
-conceptually:
-
-```text
-if current == CONSTANT_IDENT:
-    parse constant declaration
-
-else if current == IDENT and peek == COLON:
-    parse assignment
-
-else:
-    parse expression statement
-```
-
-Check CONSTANT_IDENT before falling back to expression parsing.
-
-CONSTANT_IDENT is not an expression token.
-
----
-
-# Constant declaration grammar
-
-Grammar for this milestone is exactly:
-
-```text
-CONSTANT_IDENT COLON expression
-```
-
-Process conceptually:
-
-1. consume CONSTANT_IDENT;
-2. require COLON;
-3. parse RHS using existing `parse_expression()`;
-4. construct ConstantDeclaration;
-5. verify statement boundary is NEWLINE or EOF;
-6. do NOT consume NEWLINE.
-
-Reuse current ParserError and cursor helpers.
-
----
-
-# Required COLON
-
-Source:
-
-```ars
-#timeout: 3s
-```
-
-is valid.
-
-But:
-
-```ars
-#timeout 3s
-```
-
-must fail at the NUMBER/DURATION token after the name because COLON is required.
-
-Likewise:
-
-```ars
-#timeout = 3s
-```
-
-must fail at EQ.
-
-Do NOT interpret `=` as declaration syntax.
-
----
-
-# `#name = value` is NOT equality expression
-
-CONSTANT_IDENT has declaration-only lexical meaning in this grammar.
-
-Therefore:
-
-```ars
-#timeout = 3s
-```
-
-must NOT become:
-
-```text
-ExpressionStatement(
-    BinaryExpression(EQUAL, ...)
-)
-```
-
-because CONSTANT_IDENT is not an Identifier expression.
-
-Raise ParserError requiring COLON.
-
----
-
-# Full expression RHS
-
-The constant value may be any expression already supported.
-
-Examples:
-
-```ars
-#limit: 10
-#name: "ARS"
-#enabled: true
-#timeout: 3s
-#usage: 92.5%
-
-#result: 1 + 2 * 3
-#healthy: response.code = 200
-#selected: config.timeout ?? 3s
-#ports: 1..65535
-#step_ports: 1..100 by 2
-#status: target.ping()
-#value: response.data
-```
-
-Do not restrict constants to literals.
-
----
-
-# Parser does not evaluate RHS
-
-Do not attempt to calculate:
-
-```ars
-#limit: 5 + 5
-```
-
-into:
-
-```text
-10
-```
-
-AST must retain the expression tree.
-
----
-
-# Constant versus normal assignment
-
-These must produce different AST node types:
-
-```ars
-#limit: 10
-```
-
-→
-
-```text
-ConstantDeclaration
-```
-
-while:
-
-```ars
-limit: 10
-```
-
-→
-
-```text
-AssignmentStatement
-```
-
-The only syntactic difference is the leading `#`, already preserved lexically through CONSTANT_IDENT.
-
----
-
-# Constant references
-
-ARS constant declaration:
-
-```ars
-#timeout: 3s
-```
-
-is later referenced as:
-
-```ars
-timeout
-```
-
-without `#`.
-
-Therefore this source:
-
-```ars
-value: timeout
-```
-
-uses ordinary:
-
-```text
-IDENT("timeout")
-```
-
-on the RHS.
-
-Do NOT create:
-
-```text
-ConstantReferenceExpression
-```
-
-or special constant lookup syntax.
-
-A constant reference is syntactically an Identifier.
-
-The future scope/validator/interpreter decides whether that identifier resolves to a constant.
-
----
-
-# No CONSTANT_IDENT expression
-
-This remains invalid as an expression:
-
-```ars
-value: #timeout
-```
-
-because `#timeout` is declaration syntax, not reference syntax.
-
-If parser encounters CONSTANT_IDENT while parsing the RHS expression, it must raise ParserError through existing primary-expression behavior.
-
-Do not convert it to Identifier.
-
----
-
-# No constant runtime semantics
-
-This task does NOT determine:
-
-- whether constants are global or local;
-- whether constants may exist inside functions;
-- whether redeclaration is allowed;
-- whether shadowing is allowed;
-- whether assignment to a constant is allowed;
-- when RHS is evaluated;
-- whether constant RHS must be pure.
-
-Those belong to validator/interpreter/scope milestones.
-
-Parser only records declaration syntax.
-
----
-
-# No duplicate checking
-
-These two statements may each parse independently:
-
-```ars
-#limit: 10
-#limit: 20
-```
-
-TASK 026 does not parse a Program and does not check declaration collisions.
-
-Do not add symbol tables to Parser.
-
----
-
-# No reassignment checking
-
-Likewise parser does not reject, based on prior context:
-
-```ars
-#limit: 10
-limit: 20
-```
-
-The two statements have valid independent syntax.
-
-A later semantic stage determines whether the second statement illegally modifies a constant.
-
----
-
-# Missing RHS at EOF
-
-Source:
-
-```ars
-#timeout:
-```
-
-must fail at EOF.
-
-Do not synthesize NullLiteral or None.
-
----
-
-# Missing RHS at NEWLINE
-
-Physical source:
-
-```ars
-#timeout:
-next: 10
-```
-
-must fail at NEWLINE.
-
-Do not continue declaration RHS onto the next physical line.
-
----
-
-# Missing COLON at EOF
-
-Source:
-
-```ars
-#timeout
-```
-
-must raise ParserError at EOF while expecting COLON.
-
----
-
-# Wrong separator
-
-Source:
-
-```ars
-#timeout = 3s
-```
-
-must raise ParserError at EQ.
-
----
-
-# Trailing unsupported syntax
-
-Statement-boundary validation introduced in TASK 025 remains required.
-
-Example:
-
-```ars
-#limit: 10 20
-```
-
-must fail at the second NUMBER.
-
-Do not return a successful ConstantDeclaration with unconsumed syntax.
-
----
-
-# Chained COLON
-
-Source:
-
-```ars
-#a: b: c
-```
-
-must fail.
-
-Process:
-
-```text
-#a:
-  RHS → Identifier("b")
-  current → COLON
-  boundary validation → ParserError
-```
-
-Do not create nested declaration/assignment semantics.
-
----
-
-# Member declaration target unsupported
-
-Only CONSTANT_IDENT may declare a constant.
-
-Do NOT introduce syntax such as:
-
-```ars
-#config.timeout: 3s
-```
-
-as a member constant declaration.
-
-The lexer/parser contract does not define that form here.
-
----
-
-# `#` remains declaration prefix
-
-Do not create a standalone HASH AST node or parser operator.
-
-Lexer already owns the lexical combination:
-
-```text
-# + identifier
-    ↓
-CONSTANT_IDENT
-```
-
-Parser receives the combined token.
-
----
-
-# Keyword-shaped constant names
-
-The lexer currently treats an immediate valid identifier after `#` as a CONSTANT_IDENT according to its established lexical contract.
-
-Therefore if existing lexer behavior allows something like:
-
-```ars
-#if: 10
-```
-
-and emits:
-
-```text
-CONSTANT_IDENT("if")
-```
-
-the parser should not independently run keyword classification again.
-
-Use the token contract.
-
-Do not second-guess lexer classification.
-
-If the ARS specification explicitly forbids keyword-shaped constant names and the lexer currently allows them, report that inconsistency instead of adding ad-hoc parser checks.
-
----
-
-# Statement boundaries
-
-After a successful ConstantDeclaration, the current token must be:
-
-```text
-NEWLINE
-```
-
-or:
-
-```text
-EOF
-```
-
-Use the same statement-boundary policy already implemented for AssignmentStatement / ExpressionStatement.
-
-Do NOT consume NEWLINE.
-
----
-
-# Example with NEWLINE
-
-Source:
 
 ```ars
 #limit: 10
 value: 5
+result: value * 2
+print(result)
 ```
 
-Calling `parse_statement()` once at the beginning must:
-
-1. return ConstantDeclaration("limit", ...);
-2. leave NEWLINE current;
-3. NOT parse `value: 5`.
-
-Program parsing is still a later milestone.
+must parse as four statements.
 
 ---
 
-# EOF-terminated declaration
+# NEWLINE consumption after statement
 
-Source with no trailing newline:
+Given tokens conceptually:
+
+```text
+IDENT COLON NUMBER NEWLINE IDENT COLON NUMBER EOF
+```
+
+after parse_program completes:
+
+```text
+current == EOF
+```
+
+All top-level separating NEWLINEs have been consumed.
+
+---
+
+# EOF behavior
+
+`parse_program()` should finish with current token at EOF.
+
+It may use existing EOF-safe cursor semantics.
+
+Do not advance indefinitely past EOF.
+
+Do not fabricate another EOF token.
+
+---
+
+# Do not require a final NEWLINE
+
+This is valid:
+
+```ars
+a: 1
+b: 2
+```
+
+where the second physical line terminates directly at EOF.
+
+---
+
+# Expression statements
+
+Whole-program parsing must support existing ExpressionStatement syntax.
+
+Example:
+
+```ars
+print("hello")
+target.ping()
+1 + 2
+```
+
+produces three ExpressionStatements.
+
+Parser still performs no effect checking.
+
+---
+
+# Equality statement regression
+
+Source:
+
+```ars
+value = 10
+```
+
+inside Program must remain:
+
+```text
+ExpressionStatement
+└── BinaryExpression(EQUAL)
+```
+
+Do not reinterpret it as assignment.
+
+---
+
+# Assignment regression
+
+Source:
+
+```ars
+value: 10
+```
+
+inside Program remains AssignmentStatement.
+
+---
+
+# Constant regression
+
+Source:
 
 ```ars
 #limit: 10
 ```
 
-must parse successfully and leave EOF current.
+inside Program remains ConstantDeclaration.
 
 ---
 
-# ExpressionStatement regression
+# Mixed realistic program
 
-These remain ExpressionStatement:
+Use an integration case such as:
 
 ```ars
-print("hello")
+#timeout: 3s
+#limit: 10
+
+host: "api.example.com"
+ports: 1..10
+
+healthy: response.code = 200
+selected: config.timeout ?? timeout
+
+print(host)
 target.ping()
-value = 10
-1 + 2
 ```
 
-Do not let CONSTANT_IDENT support alter ordinary statement dispatch.
+This should parse completely into Program using only already supported statement/expression syntax.
+
+No execution occurs.
 
 ---
 
-# AssignmentStatement regression
+# Blank lines do not affect statement positions
 
-These remain AssignmentStatement:
+Each Statement retains its own starting line/column from source tokens.
+
+Program skipping NEWLINEs must not alter token source positions.
+
+---
+
+# CRLF
+
+Whole-program parsing must work identically with:
+
+```text
+\r\n
+```
+
+line endings because Lexer normalizes them into existing NEWLINE tokens.
+
+Take at least one multi-statement program and compare LF/CRLF AST structure.
+
+Do not add CRLF handling directly inside Parser.
+
+---
+
+# NEWLINE inside grouping/calls
+
+Do not create a new global policy that automatically discards every NEWLINE anywhere in expression parsing.
+
+`parse_program()` consumes NEWLINE only when it is at top-level between statements.
+
+This distinction is critical.
+
+If a NEWLINE occurs inside a context that current expression grammar rejects, it should remain rejected unless that specific grammar already explicitly supports it.
+
+Do not globally make multiline calls/expressions valid.
+
+---
+
+# Top-level INDENT remains unsupported
+
+Example:
+
+```ars
+    value: 10
+```
+
+Lexer may emit:
+
+```text
+INDENT
+...
+DEDENT
+EOF
+```
+
+At Program level, INDENT is NOT a blank separator.
+
+Do not skip it.
+
+`parse_program()` must eventually raise ParserError when it encounters an unexpected top-level INDENT.
+
+Top-level indentation grammar is not implemented.
+
+---
+
+# DEDENT remains unsupported at top level
+
+An unexpected:
+
+```text
+DEDENT
+```
+
+at Program level must not be silently skipped as whitespace.
+
+Blocks will own DEDENT in TASK 028.
+
+---
+
+# Block-shaped source remains unsupported
+
+Example:
+
+```ars
+if ready:
+    print("yes")
+```
+
+must NOT be implemented in this task.
+
+`IF` is still an unsupported statement start and should cause ParserError.
+
+Do not add special handling merely to make Program parsing proceed.
+
+---
+
+# INDENT after currently valid statement
+
+Source conceptually:
 
 ```ars
 value: 10
-timeout: config.timeout ?? 3s
-ports: 1..10
+    other: 20
 ```
+
+must not silently flatten both statements into Program.
+
+Unexpected INDENT should fail.
 
 ---
 
-# Constant declaration is not AssignmentStatement
+# No nested statement lists yet
 
-Do NOT subclass ConstantDeclaration from AssignmentStatement.
+Program is only the TOP-LEVEL statement list.
 
-Both may share similar fields, but they have distinct ARS semantics.
-
-Preferred hierarchy:
+Do NOT introduce:
 
 ```text
-Statement
-├── AssignmentStatement
-├── ConstantDeclaration
-└── ExpressionStatement
+Block
+Suite
+StatementList
 ```
 
-Do not encode:
+AST nodes yet unless already explicitly required.
 
-```text
-is_constant: bool
-```
-
-inside AssignmentStatement instead.
-
-A distinct AST node makes semantic handling explicit.
+TASK 028 will define block representation and INDENT/DEDENT ownership.
 
 ---
 
-# Why no `is_constant` flag
+# No automatic recovery
 
-Avoid a generic AST such as:
+If one statement is malformed, parse_program should fail with ParserError.
+
+Do NOT:
+
+- skip to next NEWLINE;
+- collect multiple errors;
+- return a partially successful Program.
+
+Example:
+
+```ars
+a: 1
+b:
+c: 3
+```
+
+must fail at the malformed second statement.
+
+No error recovery yet.
+
+---
+
+# Statement boundary remains authoritative
+
+`parse_statement()` already rejects trailing unsupported syntax.
+
+Therefore whole Program parsing must also reject cases such as:
+
+```ars
+values[0]
+next: 10
+```
+
+because unsupported indexing must fail before Program moves to the next statement.
+
+Do not swallow syntax until NEWLINE.
+
+---
+
+# Two statements on same line invalid
+
+Source conceptually:
+
+```ars
+a: 1 b: 2
+```
+
+must fail statement-boundary validation.
+
+Do not treat whitespace as a statement separator.
+
+ARS statement separation is NEWLINE/structural syntax.
+
+---
+
+# Colon chaining remains invalid
+
+Example:
+
+```ars
+a: b: c
+```
+
+still fails.
+
+Program parsing does not change statement grammar.
+
+---
+
+# Semicolon remains unsupported
+
+Do not add:
+
+```ars
+a: 1; b: 2
+```
+
+No SEMICOLON token/grammar exists.
+
+---
+
+# Empty lines are not statements
+
+Do NOT create:
+
+```text
+EmptyStatement
+BlankStatement
+NewlineStatement
+CommentStatement
+```
+
+AST nodes.
+
+Blank/comment-only lines disappear at Program grammar level.
+
+---
+
+# Program parsing should use parse_statement()
+
+Do not duplicate statement dispatch inside `parse_program()`.
+
+Conceptually:
 
 ```python
-AssignmentStatement(
-    name="timeout",
-    value=...,
-    is_constant=True,
-)
+statement = self.parse_statement()
 ```
 
-ARS source explicitly distinguishes declarations with `#`.
+must remain the single statement parser.
 
-Using a separate node gives future validator/interpreter clean dispatch and avoids boolean mode fields.
-
----
-
-# AST immutability
-
-Follow existing frozen/value-object conventions.
-
-ConstantDeclaration contains passive syntax data only.
-
-No mutation/execution APIs.
+This ensures future statement types need to be added to one dispatcher.
 
 ---
 
-# AST independence
+# Recommended helper
 
-Do NOT store:
+A small parser helper such as:
+
+```python
+_skip_newlines()
+```
+
+is appropriate if it keeps `parse_program()` clear.
+
+Its scope must be explicit.
+
+Do NOT call it implicitly from:
 
 ```text
-Token
-TokenType
-Lexer
-Parser
-scope
-symbol table
-runtime value
+current
+peek
+advance
+parse_expression
+parse_statement
 ```
 
-inside ConstantDeclaration.
+It should be invoked only from grammar locations that explicitly permit blank/separating lines.
+
+---
+
+# No broad whitespace abstraction
+
+Do not combine:
+
+```text
+NEWLINE
+INDENT
+DEDENT
+```
+
+into a generic "whitespace" class.
+
+They have different grammatical meaning.
+
+Program skips NEWLINE only.
+
+---
+
+# parse_program with parser initially at EOF
+
+This is the valid empty-program case.
+
+Return empty Program rather than ParserError.
+
+This differs intentionally from:
+
+```python
+parse_statement()
+```
+
+at EOF, which remains invalid.
+
+---
+
+# Calling parse_statement manually remains unchanged
+
+Do not adjust TASK 025 behavior.
+
+Example:
+
+```ars
+a: 1
+b: 2
+```
+
+If the caller manually invokes `parse_statement()` only once, current should still be NEWLINE after the first statement.
+
+Only `parse_program()` consumes it.
 
 ---
 
@@ -814,396 +909,354 @@ inside ConstantDeclaration.
 Add focused tests, preferably:
 
 ```text
-tests/ast/test_constant_declaration.py
-tests/parser/test_constant_declarations.py
+tests/parser/test_program_parsing.py
 ```
 
-or equivalent current organization.
+Existing Program AST tests may be extended if necessary.
 
-Do not remove existing statement tests.
+Do not remove statement-level tests.
 
 ---
 
-# AST test — hierarchy
+# Required tests — empty program
 
-Verify ConstantDeclaration is:
+Input:
 
 ```text
-Statement
-Node
+""
 ```
 
-and not Expression.
-
----
-
-# AST test — fields
-
-Construct directly and verify:
+Expected:
 
 ```text
-line
-column
-name
-value
+Program(statements=())
 ```
 
 ---
 
-# AST test — equality
+# Only blank lines
 
-Equivalent ConstantDeclaration nodes compare equal according to current AST semantics.
+Input:
+
+```text
+"\n\n\n"
+```
+
+Expected empty Program.
 
 ---
 
-# AST test — immutability
+# Only comments
 
-Preserve frozen AST behavior.
+Use real Lexer with comment-only source and verify empty Program according to existing NEWLINE behavior.
 
 ---
 
-# Parser test — simple constant
+# Leading blank lines
+
+```ars
+
+
+value: 10
+```
+
+must produce one AssignmentStatement.
+
+---
+
+# Trailing blank lines
+
+```ars
+value: 10
+
+
+```
+
+must produce one statement.
+
+---
+
+# Blank lines between statements
+
+```ars
+a: 1
+
+
+b: 2
+```
+
+must produce two ordered AssignmentStatements.
+
+---
+
+# Single assignment program
+
+```ars
+value: 10
+```
+
+---
+
+# Single constant program
 
 ```ars
 #limit: 10
 ```
 
-must return ConstantDeclaration.
-
 ---
 
-# Parser test — duration
+# Single expression statement program
 
 ```ars
-#timeout: 3s
+print("hello")
 ```
 
 ---
 
-# Parser test — string
-
-```ars
-#host: "api.example.com"
-```
-
----
-
-# Parser test — boolean
-
-```ars
-#enabled: true
-```
-
----
-
-# Parser test — percentage
-
-```ars
-#threshold: 92.5%
-```
-
----
-
-# Parser test — arithmetic RHS
-
-```ars
-#limit: 5 * 2 + 1
-```
-
-must preserve expression precedence.
-
----
-
-# Parser test — member/call RHS
-
-```ars
-#status: target.status()
-```
-
-must parse.
-
----
-
-# Parser test — range RHS
-
-```ars
-#ports: 1..65535
-```
-
----
-
-# Parser test — stepped range RHS
-
-```ars
-#ports: 1..100 by 2
-```
-
----
-
-# Parser test — null coalescing RHS
-
-```ars
-#timeout: config.timeout ?? 3s
-```
-
----
-
-# Parser test — comparison RHS
-
-```ars
-#healthy: response.code = 200
-```
-
-must store BinaryExpression(EQUAL) as value.
-
----
-
-# Parser test — name excludes `#`
-
-For:
-
-```ars
-#timeout: 3s
-```
-
-verify:
-
-```text
-declaration.name == "timeout"
-```
-
-according to the established CONSTANT_IDENT lexer contract.
-
----
-
-# Parser test — position starts at `#`
-
-Use a nontrivial line/column and verify ConstantDeclaration uses the CONSTANT_IDENT position.
-
----
-
-# Parser test — name case preservation
-
-Test:
-
-```ars
-#limit: 1
-#Limit: 1
-#LIMIT: 1
-```
-
-independently and verify exact names.
-
----
-
-# Parser test — constant versus assignment
-
-Compare:
+# Mixed program
 
 ```ars
 #limit: 10
+
+value: 5
+result: value * 2
+
+print(result)
 ```
 
-with:
-
-```ars
-limit: 10
-```
-
-The first must be ConstantDeclaration.
-
-The second must be AssignmentStatement.
+Verify exact statement count/order/types.
 
 ---
 
-# Parser test — equality remains expression statement
+# Equality versus assignment in Program
+
+Input:
 
 ```ars
-limit = 10
+value: 10
+check: value = 10
+value = 10
 ```
 
-must remain:
+Expected:
 
 ```text
+AssignmentStatement
+AssignmentStatement(value=BinaryExpression(EQUAL))
 ExpressionStatement(BinaryExpression(EQUAL))
 ```
 
 ---
 
-# Parser test — wrong separator
+# Constant versus assignment in Program
 
 ```ars
-#limit = 10
+#limit: 10
+limit: 5
 ```
 
-must raise ParserError.
+Parser should build two syntactically valid statements.
+
+No semantic constant-reassignment check yet.
 
 ---
 
-# Parser test — missing colon EOF
+# Statement positions
 
-```ars
-#limit
-```
-
-must raise ParserError.
+Use a program with leading blank lines and verify the actual statement line numbers remain correct.
 
 ---
 
-# Parser test — missing RHS EOF
+# Program position
 
-```ars
-#limit:
+Regardless of leading blanks:
+
+```text
+Program.line == 1
+Program.column == 1
 ```
-
-must raise ParserError.
 
 ---
 
-# Parser test — missing RHS NEWLINE
+# Final newline equivalence
 
-Physical:
+Compare:
 
-```ars
-#limit:
-value: 10
+```text
+"value: 10"
 ```
 
-must fail at NEWLINE.
+and:
+
+```text
+"value: 10\n"
+```
+
+AST structures should be equivalent.
 
 ---
 
-# Parser test — declaration reference syntax
+# Many trailing NEWLINEs
 
-Given:
-
-```ars
-value: limit
-```
-
-RHS must remain ordinary Identifier("limit").
-
-No ConstantReferenceExpression.
+Verify Parser finishes at EOF.
 
 ---
 
-# Parser test — CONSTANT_IDENT invalid on RHS
+# Comments between statements
+
+Example:
 
 ```ars
-value: #limit
+a: 1
+-- comment
+
+-- another
+b: 2
 ```
 
-must fail during expression parsing.
+must produce two statements only.
 
 ---
 
-# Parser test — trailing syntax
+# CRLF multi-statement program
 
-```ars
-#limit: 10 20
-```
-
-must fail statement-boundary validation.
+Verify same AST type/value structure as LF input.
 
 ---
 
-# Parser test — chained colon
+# Parser ends at EOF
+
+After successful parse_program:
+
+```text
+parser.current().type == EOF
+```
+
+---
+
+# parse_statement behavior regression
+
+Prove it still leaves NEWLINE untouched when called directly.
+
+Do not let parse_program implementation accidentally change it.
+
+---
+
+# Unexpected top-level INDENT
+
+Use a token stream or real source that causes INDENT at Program level.
+
+parse_program must raise ParserError.
+
+---
+
+# Unexpected top-level DEDENT
+
+Direct token test is acceptable.
+
+Do not skip it.
+
+---
+
+# Unsupported IF
+
+Source:
 
 ```ars
-#a: b: c
+if ready:
+    print("yes")
+```
+
+must still fail in TASK 027.
+
+Do not implement TASK 029 early.
+
+---
+
+# Malformed middle statement
+
+```ars
+a: 1
+b:
+c: 3
+```
+
+must fail.
+
+Do not return partial Program.
+
+---
+
+# Two statements same line
+
+```ars
+a: 1 b: 2
 ```
 
 must fail.
 
 ---
 
-# Parser test — NEWLINE remains current
-
-Source:
+# Unsupported indexing inside Program
 
 ```ars
-#limit: 10
-value: 5
+values[0]
+next: 10
 ```
 
-After one call to parse_statement:
-
-```text
-current == NEWLINE
-```
+must fail rather than treating `values` as a complete first statement.
 
 ---
 
-# Parser test — EOF termination
+# Real integration program
 
-A constant declaration without a final physical newline must parse and leave EOF current.
-
----
-
-# Keyword-shaped constant regression
-
-If current lexer tests already establish that:
+Use something like:
 
 ```ars
-#if: 10
-```
-
-lexes as CONSTANT_IDENT("if"), add a parser regression showing Parser obeys that token contract.
-
-Do NOT create a new lexical policy inside Parser.
-
-If specification forbids it, report the discrepancy.
-
----
-
-# Real Lexer → Parser → AST integration
-
-Use real source for representative cases:
-
-```ars
-#limit: 10
 #timeout: 3s
-#host: "api.example.com"
-#ports: 1..100 by 2
-#healthy: response.code = 200
-#fallback: config.timeout ?? 3s
+#limit: 10
+
+host: "api.example.com"
+ports: 1..100 by 2
+
+healthy: response.code = 200
+selected: config.timeout ?? timeout
+
+print(host)
+target.tcp(443).open()
 ```
 
-Verify:
+Verify whole:
 
 ```text
 SOURCE
  ↓
 LEXER
  ↓
-CONSTANT_IDENT COLON ...
+TOKENS
  ↓
-parse_statement()
+parse_program()
  ↓
-ConstantDeclaration
+Program(tuple[Statement, ...])
 ```
 
 ---
 
-# Existing statement regression
+# Existing regression
 
-All TASK 025 tests remain green.
+Run all current:
 
-Especially:
-
-```ars
-value: 10
+```text
+lexer
+AST
+cursor
+expression
+statement
 ```
 
-must remain AssignmentStatement,
+tests.
 
-and:
-
-```ars
-value = 10
-```
-
-must remain ExpressionStatement.
+Do not alter established grammar behavior.
 
 ---
 
@@ -1215,7 +1268,7 @@ Run:
 python -m pytest
 ```
 
-All lexer, AST, expression, and statement tests must remain green.
+All tests must remain green.
 
 ---
 
@@ -1223,31 +1276,28 @@ All lexer, AST, expression, and statement tests must remain green.
 
 Do NOT implement:
 
-- Program;
-- parse_program();
-- statement lists;
-- NEWLINE consumption;
-- blank-line skipping;
-- INDENT/DEDENT blocks;
-- symbol tables;
-- constant lookup;
-- constant immutability enforcement;
-- duplicate declarations;
-- shadowing rules;
-- member assignment;
-- if;
-- func;
-- return;
-- for;
-- loop;
-- break;
-- continue;
-- collect;
-- except;
-- when;
+- Block AST;
+- Suite AST;
+- nested statement lists;
+- INDENT consumption;
+- DEDENT consumption;
+- IF;
+- ELIF;
+- ELSE;
+- FUNC;
+- RETURN;
+- FOR;
+- LOOP;
+- BREAK;
+- CONTINUE;
+- COLLECT;
+- EXCEPT;
+- WHEN;
 - validator;
 - interpreter;
-- runtime execution.
+- scopes;
+- runtime execution;
+- parser recovery.
 
 Do not implement the next milestone.
 
@@ -1257,24 +1307,24 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. ConstantDeclaration exists.
-2. it derives from Statement.
-3. `CONSTANT_IDENT COLON expression` parses.
-4. name comes from the CONSTANT_IDENT semantic value.
-5. the leading `#` is not stored in the name.
-6. full existing expression grammar is allowed on RHS.
-7. constant declaration is distinct from AssignmentStatement.
-8. constant declaration is distinct from ExpressionStatement.
-9. `#name = value` is rejected.
-10. `name = value` remains equality expression statement.
-11. constant references remain ordinary Identifier expressions.
-12. CONSTANT_IDENT is not accepted as an expression.
-13. statement-boundary validation remains active.
-14. NEWLINE remains unconsumed.
-15. no scope/immutability semantics are implemented.
-16. Program parsing remains unimplemented.
-17. blocks remain unimplemented.
-18. full project test suite passes.
+1. `parse_program()` exists.
+2. it returns Program.
+3. Program statements are ordered and immutable.
+4. empty source produces empty Program.
+5. blank lines are skipped.
+6. comment-only lines create no statements.
+7. leading/trailing NEWLINEs are handled.
+8. multiple top-level statements parse.
+9. final newline is optional.
+10. `parse_statement()` still owns one statement only.
+11. `parse_statement()` still does not consume NEWLINE.
+12. `parse_program()` owns top-level NEWLINE consumption.
+13. Program finishes at EOF.
+14. top-level INDENT/DEDENT are not silently skipped.
+15. blocks remain unsupported.
+16. malformed statements fail the whole parse.
+17. no parser recovery is implemented.
+18. full existing test suite passes.
 19. no next milestone was implemented.
 
 ---
@@ -1285,7 +1335,7 @@ Report:
 
 ## Implemented
 
-Exact ConstantDeclaration AST/parser functionality.
+Exact Program/newline parsing behavior.
 
 ## Files changed
 
@@ -1295,45 +1345,39 @@ Exact files changed.
 
 Exact command and result.
 
-## Syntax distinction
+## NEWLINE ownership
 
-Confirm all three:
+Confirm:
 
-```ars
-#limit: 10
-limit: 10
-limit = 10
+```text
+parse_statement → does not consume NEWLINE
+parse_program   → consumes top-level NEWLINE separators
 ```
 
-produce distinct intended AST categories.
+## Program behavior
 
-## Constant references
+Confirm empty/blank/comment-only/multi-statement/final-newline cases.
 
-Confirm references use normal Identifier without `#`.
+## Statement ordering
 
-## Semantics boundary
+Confirm order is preserved in immutable Program.statements.
 
-Confirm parser does NOT implement:
+## Unsupported structure
 
-- immutability;
-- duplicate checks;
-- symbol lookup;
-- reassignment validation.
+Confirm:
 
-## Statement boundary
-
-Confirm NEWLINE/EOF validation remains and NEWLINE is not consumed.
+- INDENT/DEDENT blocks remain unimplemented;
+- IF remains unimplemented;
+- parser recovery remains unimplemented.
 
 ## Ambiguities
 
-Report any ARS 0.0.1 ambiguity/conflict regarding:
+Report any ARS 0.0.1 ambiguity around:
 
-- keyword-shaped constant names;
-- constant scope;
-- redeclaration;
-- whether constant RHS has restrictions.
-
-Do not invent semantic behavior.
+- multiple blank lines;
+- comment-only line handling;
+- Program source position;
+- final NEWLINE requirements.
 
 ## Current pipeline
 
@@ -1341,18 +1385,20 @@ Do not invent semantic behavior.
 SOURCE → LEXER → TOKENS ✅
 EXPRESSION PARSER ✅
 
-STATEMENT PARSER
+STATEMENTS
 ├── assignment ✅
 ├── constant declaration ✅
 └── expression statement ✅
 
-PROGRAM / NEWLINES ❌
-BLOCKS ❌
+PROGRAM / TOP-LEVEL NEWLINES ✅
+
+BLOCKS / INDENT / DEDENT ❌
+CONTROL FLOW ❌
 INTERPRETER ❌
 ```
 
 ## Next milestone
 
-`Parser: Program and NEWLINE handling`
+`Parser: block statement lists with INDENT/DEDENT`
 
 Do not implement it.

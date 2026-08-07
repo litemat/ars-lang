@@ -18,6 +18,7 @@ from ars.ast import (
     NullLiteral,
     NumberLiteral,
     PercentageLiteral,
+    Program,
     RangeExpression,
     StringLiteral,
     Statement,
@@ -141,6 +142,22 @@ class Parser:
 
         return self.current().type is TokenType.EOF
 
+    def parse_program(self) -> Program:
+        """Parse all supported top-level statements through the final EOF."""
+
+        statements: list[Statement] = []
+        self._skip_program_newlines()
+
+        while not self.is_at_end():
+            statements.append(self.parse_statement())
+            self._skip_program_newlines()
+
+        return Program(
+            line=1,
+            column=1,
+            statements=tuple(statements),
+        )
+
     def parse_statement(self) -> Statement:
         """Parse one statement and leave its NEWLINE or EOF boundary current."""
 
@@ -179,6 +196,10 @@ class Parser:
                 "Expected NEWLINE or EOF after statement",
             )
         return statement
+
+    def _skip_program_newlines(self) -> None:
+        while self.match(TokenType.NEWLINE):
+            pass
 
     def parse_primary(self) -> Expression:
         """Consume one supported primary token and return its AST node."""
