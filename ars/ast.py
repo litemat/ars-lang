@@ -1,0 +1,82 @@
+"""Foundational Abstract Syntax Tree nodes for ARS 0.0.1."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Node:
+    """Base ARS syntax node with its 1-based starting source position."""
+
+    line: int
+    column: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Statement(Node):
+    """Base category for nodes that can appear in a Program."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Expression(Node):
+    """Base category for ARS expression nodes."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Program(Node):
+    """Root AST node containing top-level statements in source order."""
+
+    statements: tuple[Statement, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Identifier(Expression):
+    """An ARS identifier with its exact source spelling."""
+
+    name: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Literal(Expression):
+    """Base category for distinct ARS literal forms."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class NumberLiteral(Literal):
+    """An integer or decimal numeric literal."""
+
+    value: int | float
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StringLiteral(Literal):
+    """A string literal whose escapes have already been decoded."""
+
+    value: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BooleanLiteral(Literal):
+    """A true or false literal."""
+
+    value: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class NullLiteral(Literal):
+    """The ARS null literal."""
+
+    value: None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DurationLiteral(Literal):
+    """A duration literal retaining its lexical representation."""
+
+    value: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PercentageLiteral(Literal):
+    """A percentage literal retaining its lexical representation."""
+
+    value: str
