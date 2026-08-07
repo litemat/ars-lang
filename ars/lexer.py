@@ -206,9 +206,6 @@ class Lexer:
     def _consume_indentation(self) -> list[Token]:
         self._at_line_start = False
 
-        if self._group_depth > 0:
-            return []
-
         offset = 0
         first_tab_offset: int | None = None
         while self._peek(offset) in (" ", "\t"):
@@ -239,6 +236,9 @@ class Lexer:
                 expected_levels=tuple(self._indent_stack),
                 character="\t",
             )
+
+        if self._group_depth > 0:
+            return []
 
         indentation_width = offset
         for _ in range(indentation_width):

@@ -1,48 +1,26 @@
-# TASK 013 — Lexer: INDENT and DEDENT
+# TASK 014 — Lexer: complete integration and debug token output
 
 ## Goal
 
-Implement indentation-sensitive block tokenization for ARS 0.0.1.
+Complete and stabilize the ARS 0.0.1 lexer as an integrated subsystem.
 
-ARS uses indentation to represent block structure.
+This milestone adds NO new language syntax.
 
-Example:
+The purpose is to verify that all lexer functionality implemented in previous milestones works correctly together on realistic multi-line ARS programs.
 
-```ars
-if ready:
-    print('yes')
-
-print('done')
-```
-
-must lex conceptually as:
+The completed pipeline after this task is:
 
 ```text
-IF
-IDENT
-COLON
-NEWLINE
-
-INDENT
-IDENT
-LPAREN
-STRING
-RPAREN
-NEWLINE
-
-DEDENT
-IDENT
-LPAREN
-STRING
-RPAREN
-NEWLINE
-
-EOF
+ARS source
+    ↓
+Lexer
+    ↓
+list[Token]
 ```
 
-This task implements lexical indentation structure only.
+This milestone may also add a small deterministic token-debug formatter useful for upcoming parser development.
 
-Do NOT implement parser blocks, `if` semantics, functions, AST nodes, validation, or runtime behavior.
+Do NOT implement parser, AST, validation, interpretation, runtime semantics, f-strings, or any later language feature.
 
 ---
 
@@ -53,10 +31,10 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- indentation/block/lexer sections of `docs/specs/ARS_0.0.1.md`
+- lexer-related portions of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
-- all current lexer tests
+- the complete `tests/lexer/` suite
 
 Current implementation target remains:
 
@@ -64,597 +42,304 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Do not implement later-version language features.
+Do not use ARS 0.0.2 or 0.0.3 as implementation requirements.
 
 ---
 
-# Existing lexer behavior
+# Existing lexer functionality
 
-The lexer already supports:
+The lexer should now support all of the following.
 
-- source traversal;
-- 1-based line/column tracking;
-- horizontal whitespace;
-- LF / CRLF;
-- NEWLINE;
-- EOF;
-- `--` comments;
-- identifiers;
-- keywords;
-- booleans/null;
-- constant identifiers;
-- numbers;
-- durations;
-- percentages;
-- single/double strings;
-- string escapes;
-- punctuation/delimiters;
-- arithmetic operators;
-- comparisons;
-- RANGE;
-- NULL_COALESCE;
-- longest-match operator behavior.
-
-Preserve all existing behavior.
-
----
-
-# Fundamental indentation model
-
-The lexer maintains an indentation stack.
-
-Initial state:
+## Structural tokens
 
 ```text
-[0]
-```
-
-Each significant source line has a leading indentation width.
-
-When indentation increases relative to the active level:
-
-```text
-new > current
-```
-
-push the new width and emit:
-
-```text
+NEWLINE
 INDENT
-```
-
-When indentation decreases:
-
-```text
-new < current
-```
-
-pop indentation levels and emit one:
-
-```text
-DEDENT
-```
-
-for each removed level.
-
-The final indentation width must match an indentation level already present in the stack.
-
-Example widths:
-
-```text
-0
-4
-8
-4
-0
-```
-
-produce:
-
-```text
-INDENT
-INDENT
-DEDENT
-DEDENT
-```
-
----
-
-# Indentation width is not fixed to four spaces
-
-Do NOT require exactly four spaces per block.
-
-These are both lexically valid indentation structures:
-
-```ars
-if ready:
-  print('yes')
-```
-
-and:
-
-```ars
-if ready:
-      print('yes')
-```
-
-provided subsequent lines consistently return to previously established indentation levels.
-
-ARS block structure depends on relative indentation levels, not a mandatory four-space unit.
-
-Style conventions may recommend four spaces later, but that is not lexer semantics.
-
----
-
-# Leading tabs
-
-For ARS 0.0.1, leading block indentation uses spaces only.
-
-A tab occurring in the indentation prefix of a significant line is invalid.
-
-Example:
-
-```text
-"\tprint('x')"
-```
-
-must raise a lexer-level indentation error.
-
-Do NOT implement tab-stop expansion.
-
-Do NOT treat a tab as 1, 4, or 8 indentation spaces.
-
-This keeps indentation semantics deterministic.
-
-A tab encountered after non-indentation content has started may continue to follow the existing horizontal-whitespace behavior.
-
----
-
-# Significant line
-
-Indentation changes are evaluated only for a significant logical source line.
-
-A significant line contains a real token after its leading whitespace.
-
-Examples:
-
-```ars
-    print('hello')
-```
-
-is significant.
-
-But:
-
-```text
-
-```
-
-is blank and must not affect indentation.
-
-And:
-
-```ars
-        -- comment only
-```
-
-is comment-only and must not affect indentation.
-
----
-
-# Blank lines
-
-Blank physical lines do NOT alter indentation state.
-
-Example:
-
-```ars
-if ready:
-    print('a')
-
-
-    print('b')
-```
-
-The blank lines between the two `print` statements must NOT produce:
-
-```text
-DEDENT
-INDENT
-```
-
-Both print statements remain in the same lexical indentation level.
-
-Existing physical NEWLINE behavior should remain consistent.
-
-If the lexer currently emits NEWLINE for blank lines, preserve that behavior.
-
-Do not redesign NEWLINE semantics in this milestone.
-
----
-
-# Comment-only lines
-
-Comment-only lines do NOT alter indentation state.
-
-Example:
-
-```ars
-if ready:
-    print('a')
-
--- top-looking comment by whitespace semantics
-    print('b')
-```
-
-More importantly:
-
-```ars
-if ready:
-    print('a')
-        -- deeply indented comment
-    print('b')
-```
-
-The comment line must not introduce an INDENT.
-
-Its indentation is ignored for block-stack purposes.
-
-Similarly:
-
-```ars
-if ready:
-    print('a')
--- comment
-print('done')
-```
-
-the actual DEDENT is determined by the next significant line, not by the comment line itself.
-
-At EOF, normal EOF dedent handling still applies.
-
----
-
-# Leading whitespace before comment
-
-Example:
-
-```text
-"        -- comment\n"
-```
-
-must not emit INDENT or DEDENT solely because the comment has eight leading spaces.
-
-The comment remains ignored according to existing comment semantics.
-
-Its physical newline may still emit NEWLINE according to existing lexer behavior.
-
----
-
-# INDENT position
-
-INDENT is a structural token with no literal source lexeme.
-
-Use:
-
-```python
-Token(
-    TokenType.INDENT,
-    None,
-    line=...,
-    column=...,
-)
-```
-
-unless existing project conventions strongly establish a different structural-token value.
-
-Preferred position:
-
-- line = significant line where indentation begins;
-- column = 1.
-
-The indentation width itself is internal lexer state, not necessarily the token value.
-
----
-
-# DEDENT position
-
-DEDENT is also structural.
-
-Use:
-
-```python
-Token(
-    TokenType.DEDENT,
-    None,
-    line=...,
-    column=...,
-)
-```
-
-Preferred source position:
-
-- current significant line;
-- column = 1.
-
-For EOF-generated DEDENT tokens, use the current EOF source position consistently.
-
-Do not invent source characters for DEDENT.
-
----
-
-# Invalid dedent
-
-A dedent must return to a previously established indentation width.
-
-Example:
-
-```text
-0
-4
-8
-2
-```
-
-is invalid because `2` was never an active indentation level.
-
-Conceptual source:
-
-```ars
-if a:
-    if b:
-        print('x')
-  print('y')
-```
-
-must raise a lexer-level indentation error.
-
-Do NOT silently create a new indentation level while dedenting.
-
-Do NOT interpret this as:
-
-```text
-DEDENT
-INDENT
-```
-
-The indentation structure is malformed.
-
----
-
-# Indentation error
-
-Prefer a focused lexer-level exception such as:
-
-```python
-class IndentationLexerError(LexerError):
-    ...
-```
-
-or another small project-consistent diagnostic type.
-
-It should retain at least:
-
-```text
-line
-column
-```
-
-and ideally:
-
-```text
-actual indentation width
-expected active indentation levels
-```
-
-Do not expose raw:
-
-```text
-IndexError
-AssertionError
-```
-
-from stack handling.
-
----
-
-# First significant line
-
-Initialize the lexer conceptually at indentation level:
-
-```text
-0
-```
-
-If the first significant line begins indented:
-
-```ars
-    print('hello')
-```
-
-the lexer may emit:
-
-```text
-INDENT
-...
 DEDENT
 EOF
 ```
 
-The lexer should NOT decide whether top-level indentation is syntactically valid.
-
-That belongs to the parser/validator.
-
-The lexer only reports indentation structure.
-
----
-
-# Multiple indentation levels
-
-Example:
-
-```ars
-if a:
-    if b:
-        print('x')
-    print('y')
-print('z')
-```
-
-must conceptually contain:
+## Identifiers
 
 ```text
-IF ... NEWLINE
-INDENT
-
-IF ... NEWLINE
-INDENT
-
-IDENT ... NEWLINE
-
-DEDENT
-IDENT ... NEWLINE
-
-DEDENT
-IDENT ... EOF
+IDENT
+CONSTANT_IDENT
 ```
 
-The exact surrounding tokens follow existing lexer rules.
-
----
-
-# Multiple DEDENTs before one line
-
-Example:
-
-```ars
-if a:
-    if b:
-        if c:
-            print('x')
-print('done')
-```
-
-Before:
-
-```ars
-print('done')
-```
-
-the lexer must emit THREE DEDENT tokens.
-
-Do not collapse them into one token.
-
-Each nesting level produces one DEDENT.
-
----
-
-# EOF closes indentation scopes
-
-When EOF is reached, all indentation levels above zero must be closed.
-
-Example:
-
-```ars
-if ready:
-    print('yes')
-```
-
-with no trailing newline must end conceptually with:
+## Literals
 
 ```text
-...
-DEDENT
-EOF
+NUMBER
+STRING
+DURATION
+PERCENTAGE
+
+TRUE
+FALSE
+NULL
 ```
 
-Example with two active nesting levels must emit:
+## Keywords
+
+Including the existing ARS 0.0.1 keyword set:
 
 ```text
-DEDENT
-DEDENT
-EOF
+func
+return
+when
+
+if
+elif
+else
+
+for
+in
+by
+loop
+break
+continue
+collect
+
+except
+
+and
+or
+not
+is
 ```
 
-before EOF.
-
-EOF itself remains exactly one token.
-
----
-
-# EOF after trailing newline
-
-This must also close active indentation levels correctly.
-
-Example:
-
-```ars
-if ready:
-    print('yes')
-
-```
-
-must still emit the required DEDENT before EOF.
-
-Do not require another significant line to trigger final dedentation.
-
----
-
-# Blank lines before EOF
-
-Trailing blank lines do not create indentation levels.
-
-Example:
-
-```ars
-if ready:
-    print('yes')
-
-
-```
-
-must eventually close the one active block and emit:
+## Punctuation
 
 ```text
-DEDENT
-EOF
-```
+:
+,
+.
 
-without phantom INDENT tokens.
-
----
-
-# Comments before EOF
-
-Example:
-
-```ars
-if ready:
-    print('yes')
-    -- final comment
-```
-
-must close the active block at EOF.
-
-The comment indentation does not alter the stack.
-
----
-
-# Delimiter nesting
-
-Indentation inside open grouping delimiters does NOT create INDENT/DEDENT.
-
-Track grouping depth for:
-
-```text
 (
+)
 [
+]
 {
+}
 ```
 
-and their corresponding closing delimiters.
+## Operators
+
+```text
++
+-
+*
+/
+%
+
+=
+!=
+<
+<=
+>
+>=
+
+..
+??
+```
+
+## Comments
+
+```text
+-- line comment
+```
+
+## Strings
+
+Both:
+
+```ars
+'single quoted'
+"double quoted"
+```
+
+with the currently defined escape set.
+
+## Indentation
+
+Indentation-sensitive block structure using:
+
+```text
+INDENT
+DEDENT
+```
+
+with space-based indentation and suppression inside grouping delimiters.
+
+---
+
+# Core requirement
+
+Do NOT add missing-looking syntax simply because an integration program would be easier with it.
+
+If a sample cannot be expressed using the current ARS 0.0.1 lexer subset, change the sample.
+
+Do not extend the language.
+
+This task is stabilization, not feature development.
+
+---
+
+# Integration program 1 — basic executable-shaped ARS
+
+Add a realistic lexer integration test based on source similar to:
+
+```ars
+#limit: 10
+
+func double(value):
+    return value * 2
+
+number: 5
+result: double(number)
+
+if result = limit:
+    print("match")
+else:
+    print('different')
+```
+
+The lexer must tokenize the complete source without error.
+
+Verify important token structure, including:
+
+```text
+CONSTANT_IDENT
+COLON
+NUMBER
+NEWLINE
+
+FUNC
+IDENT
+LPAREN
+IDENT
+RPAREN
+COLON
+NEWLINE
+INDENT
+
+RETURN
+IDENT
+STAR
+NUMBER
+NEWLINE
+DEDENT
+```
+
+and the subsequent assignments and conditional block.
+
+Do NOT parse this program.
+
+---
+
+# Integration program 2 — infrastructure-oriented ARS
+
+Use a program that resembles the intended ARS domain.
 
 Example:
+
+```ars
+#timeout: 3s
+
+host: 'api.example.com'
+ports: [22, 80, 443]
+usage: 92.5%
+
+if usage >= 90%:
+    status: "critical"
+else:
+    status: "healthy"
+
+selected: null ?? status
+```
+
+Verify correct interaction between:
+
+```text
+CONSTANT_IDENT
+DURATION
+STRING
+LBRACKET / COMMA / RBRACKET
+PERCENTAGE
+GTE
+INDENT / DEDENT
+NULL
+NULL_COALESCE
+```
+
+No runtime meaning is required.
+
+---
+
+# Integration program 3 — ranges and loops
+
+Use:
+
+```ars
+for port in 1..10:
+    print(port)
+
+for port in 2..20 by 2:
+    print(port)
+```
+
+Verify interaction between:
+
+```text
+FOR
+IDENT
+IN
+NUMBER
+RANGE
+NUMBER
+BY
+COLON
+NEWLINE
+INDENT
+DEDENT
+```
+
+Do NOT implement loop semantics.
+
+---
+
+# Integration program 4 — comments and blank lines
+
+Use a source similar to:
+
+```ars
+-- configuration
+
+#timeout: 5s
+
+if true:
+    -- comment inside block
+    value: 10
+
+    -- another comment
+    value: value + 1
+
+-- final comment
+```
+
+Verify:
+
+- comments produce no comment tokens;
+- blank lines do not damage indentation state;
+- comment-only lines do not create indentation levels;
+- final DEDENT occurs correctly;
+- EOF is emitted exactly once.
+
+---
+
+# Integration program 5 — grouping and indentation suppression
+
+Use:
 
 ```ars
 ports: [
@@ -662,689 +347,442 @@ ports: [
     80,
     443
 ]
-```
 
-must NOT create an indentation block merely because list elements are visually indented.
-
-Conceptually:
-
-```text
-IDENT
-COLON
-LBRACKET
-NEWLINE
-NUMBER
-COMMA
-NEWLINE
-NUMBER
-COMMA
-NEWLINE
-NUMBER
-NEWLINE
-RBRACKET
-EOF
-```
-
-with NO INDENT/DEDENT caused by the list formatting.
-
----
-
-# Parenthesized continuation
-
-Likewise:
-
-```ars
 print(
-    'hello',
-    'world'
+    "ports",
+    ports
 )
+
+if true:
+    print("ready")
 ```
 
-must not produce block INDENT/DEDENT inside the parentheses.
+Verify:
 
-Grouping indentation is formatting, not block structure.
+- indentation inside `[]` creates no INDENT/DEDENT;
+- indentation inside `()` creates no INDENT/DEDENT;
+- the real `if` block creates exactly one INDENT and one DEDENT;
+- physical NEWLINE behavior remains unchanged.
 
 ---
 
-# Braces
+# Integration program 6 — strings versus syntax
 
-The same suppression applies inside:
-
-```text
-{ ... }
-```
-
-This is important because braces may represent literal/declarative structures in ARS.
-
-Do not treat visual indentation inside braces as colon-style indentation blocks.
-
----
-
-# Grouping depth is lexical support only
-
-The lexer may track delimiter nesting depth solely for indentation suppression.
-
-Do NOT perform delimiter balancing validation in this task.
-
-Existing lexer behavior permits unmatched delimiters lexically.
-
-For example:
-
-```text
-(
-```
-
-must still tokenize LPAREN without immediately raising an unmatched-delimiter lexer error.
-
-If EOF occurs while grouping depth is nonzero, do not introduce new delimiter validation unless explicitly required.
-
-Parser/validator will eventually diagnose malformed grouping.
-
----
-
-# Closing delimiters and nesting state
-
-When valid corresponding closing punctuation is encountered, indentation suppression state should return appropriately.
-
-Keep this implementation minimal.
-
-Do not build a parser-level delimiter tree.
-
-If exact matching of delimiter kinds would unnecessarily introduce validation semantics, a simple grouping-depth mechanism is acceptable provided normal well-formed input behaves correctly.
-
----
-
-# NEWLINE inside grouping
-
-Do not redesign NEWLINE behavior.
-
-If physical line endings currently emit:
-
-```text
-NEWLINE
-```
-
-continue emitting them inside grouping delimiters.
-
-This milestone suppresses only INDENT/DEDENT generation inside grouping.
-
-Example:
+Use strings containing source-like syntax:
 
 ```ars
-[
-    1,
-    2
-]
+a: "-- not a comment"
+b: "1..1000"
+c: "value >= 90%"
+d: "#constant"
+e: "[1, 2, 3]"
+f: "hello\nworld"
 ```
 
-may still contain NEWLINE tokens.
+Verify every right-hand value is exactly one STRING token.
 
-Parser handling of such newlines belongs to a later milestone.
+The decoded `\n` must exist inside STRING value and must NOT produce a lexer NEWLINE token.
 
 ---
 
-# Colon does not directly create INDENT
+# Integration program 7 — longest-match regression
 
-The lexer does NOT inspect whether the previous line ended in:
-
-```text
-:
-```
-
-before emitting INDENT.
-
-Indentation is purely structural.
-
-For example:
-
-```text
-foo
-    bar
-```
-
-may lex with an INDENT.
-
-Whether that indentation is syntactically legal is parser territory.
-
-Do not put grammar knowledge into the lexer.
-
----
-
-# Strings do not affect indentation
-
-Whitespace inside strings remains string content.
-
-Example:
+Use:
 
 ```ars
-"    hello"
+a: 1..100
+b: value >= 10
+c: value <= 20
+d: value != 15
+e: value ?? null
+f: 80 % 3
+g: 80%
+-- - .. >= <= != ?? %
 ```
 
-does not interact with indentation state.
-
-Escaped newlines:
-
-```ars
-"hello\nworld"
-```
-
-also do not create physical line starts or indentation changes.
-
----
-
-# Comments do not affect grouping or indentation
-
-Contents inside comments are ignored exactly as before.
-
-Characters such as:
+Verify:
 
 ```text
-(
-[
-{
-)
-]
-}
+RANGE
+GTE
+LTE
+NE
+NULL_COALESCE
+MOD
+PERCENTAGE
 ```
 
-inside comments must not affect delimiter depth.
+all remain distinct.
+
+The final comment must emit none of the contained operator tokens.
 
 ---
 
-# Strings do not affect grouping depth
+# EOF invariants
 
-Delimiter-looking characters inside strings are ordinary text.
-
-Example:
-
-```ars
-"[{()}]"
-```
-
-must not affect indentation suppression state.
-
----
-
-# Scanner state
-
-A reasonable lexer implementation may add state such as:
+Every successful call to:
 
 ```python
-self._indent_stack = [0]
-self._at_line_start = True
-self._group_depth = 0
+Lexer(source).tokenize()
 ```
 
-Names may differ.
-
-Avoid globals.
-
-Each Lexer instance owns its own state.
-
----
-
-# Recommended line-start flow
-
-Conceptually, when at the beginning of a physical line and group depth is zero:
+must produce exactly one:
 
 ```text
-count leading spaces
-
-inspect next meaningful source content
-
-if line is blank:
-    do not alter indent stack
-
-if line is comment-only:
-    do not alter indent stack
-
-otherwise:
-    compare indentation width to indent_stack[-1]
-
-    greater:
-        push
-        emit INDENT
-
-    equal:
-        nothing
-
-    smaller:
-        pop and emit DEDENT until matching level
-
-        if no exact level matches:
-            indentation error
-
-then lex the normal tokens on the line
-```
-
-Do not force this exact internal structure if the existing lexer can implement the same semantics more cleanly.
-
----
-
-# Structural tokens may require pending token queue
-
-Because one source position may produce several DEDENT tokens before the next lexical token, it is acceptable to introduce a small internal pending-token queue/list.
-
-Example:
-
-```text
-indent 12 -> indent 0
-```
-
-may need:
-
-```text
-DEDENT
-DEDENT
-DEDENT
-```
-
-before scanning the first real token on the new line.
-
-Keep such machinery lexer-local and simple.
-
----
-
-# Do not regress comments
-
-Existing:
-
-```ars
--- comment
-```
-
-must still remain a comment.
-
-Leading-space comment:
-
-```ars
-        -- comment
-```
-
-must remain a comment with no indentation transition caused by that line.
-
----
-
-# Do not regress operator longest-match
-
-Indentation changes must not affect:
-
-```text
---
-..
-<=
->=
-!=
-??
-```
-
-or existing literal scanning.
-
----
-
-# Explicitly out of scope
-
-Do NOT implement:
-
-- parser blocks;
-- suite parsing;
-- `if` AST;
-- `func` AST;
-- scope semantics;
-- function semantics;
-- syntax validation after `:`;
-- required indentation after `:`;
-- top-level unexpected-indent errors;
-- delimiter matching validation;
-- parser;
-- AST;
-- Pratt parser;
-- validator;
-- interpreter;
-- runtime;
-- WARN;
-- networking;
-- concurrency;
-- f-strings.
-
-Do not begin the next milestone.
-
----
-
-# Tests
-
-Add focused tests under:
-
-```text
-tests/lexer/
-```
-
-Prefer:
-
-```text
-tests/lexer/test_indentation.py
-```
-
-At minimum cover all cases below.
-
----
-
-## One indentation level
-
-Source:
-
-```ars
-if ready:
-    print('yes')
-print('done')
-```
-
-Verify exactly one INDENT and one DEDENT.
-
----
-
-## Nested indentation
-
-Source:
-
-```ars
-if a:
-    if b:
-        print('x')
-    print('y')
-print('z')
-```
-
-Verify two INDENT tokens and two corresponding DEDENT tokens in correct positions.
-
----
-
-## Multiple DEDENTs
-
-Source:
-
-```ars
-if a:
-    if b:
-        if c:
-            print('x')
-print('done')
-```
-
-Verify three consecutive DEDENT tokens before the final `print`.
-
----
-
-## Arbitrary consistent indentation width
-
-Test with two spaces:
-
-```ars
-if ready:
-  print('yes')
-print('done')
-```
-
-and/or six spaces.
-
-The lexer must not require exactly four.
-
----
-
-## Invalid dedent
-
-Source with indentation widths conceptually:
-
-```text
-0
-4
-8
-2
-```
-
-must raise indentation-level lexer error.
-
----
-
-## Blank line inside block
-
-Example:
-
-```ars
-if ready:
-    print('a')
-
-    print('b')
-```
-
-must not create DEDENT/INDENT around the blank line.
-
----
-
-## Multiple blank lines
-
-Same behavior for several consecutive blank lines.
-
----
-
-## Comment-only line inside block
-
-Example:
-
-```ars
-if ready:
-    print('a')
-        -- comment
-    print('b')
-```
-
-The comment indentation must not emit INDENT.
-
----
-
-## Comment-only line with lower indentation
-
-A comment line with fewer leading spaces must not itself trigger block closure.
-
-Dedentation occurs when the next significant line requires it or at EOF.
-
----
-
-## Comment at EOF
-
-Example:
-
-```ars
-if ready:
-    print('a')
-    -- comment
-```
-
-must still emit final DEDENT before EOF.
-
----
-
-## EOF without final newline
-
-Source:
-
-```ars
-if ready:
-    print('yes')
-```
-
-must end with:
-
-```text
-DEDENT
 EOF
 ```
 
+and it must be the final token.
+
+No token may appear after EOF.
+
+Add an integration assertion for this invariant.
+
 ---
 
-## EOF with final newline
+# Structural-token invariants
 
-Equivalent source with final LF must also close block correctly.
+For successfully tokenized indentation-balanced source:
+
+```text
+number of INDENT == number of DEDENT
+```
+
+at EOF.
+
+This is an integration invariant, not necessarily something the lexer needs to assert internally.
+
+Test it.
+
+Do not add parser-level block validation.
 
 ---
 
-## CRLF
+# Source-position invariants
 
-Indentation must behave identically with:
+Integration tests must verify representative token positions across:
+
+- beginning of file;
+- indentation;
+- nested indentation;
+- after strings with escapes;
+- after multi-character operators;
+- after blank lines;
+- after CRLF.
+
+Do not check every token position in every integration test if that makes tests unreadable.
+
+Use targeted assertions for important boundaries.
+
+---
+
+# CRLF full-program regression
+
+Take at least one multi-line integration program and convert its physical line endings to:
 
 ```text
 \r\n
 ```
 
-line endings.
+It must produce the same token types and values as the LF version.
+
+Line/column positions should remain semantically equivalent.
+
+Do not emit two NEWLINE tokens for one CRLF sequence.
 
 ---
 
-## Leading tab rejection
+# Determinism
 
-A significant line beginning with a tab used as indentation must raise the indentation lexer error.
+Tokenization must be deterministic.
 
-Do not expand tabs.
+For a fixed source:
 
----
-
-## Tab after content
-
-Preserve existing horizontal whitespace behavior where a tab occurs after a token rather than as leading block indentation.
-
----
-
-## First-line indentation
-
-Source:
-
-```ars
-    print('hello')
+```python
+Lexer(source).tokenize()
 ```
 
-may lex as:
+called multiple times using new Lexer instances must produce equivalent token sequences.
+
+Add a simple regression test if useful.
+
+Do not introduce hidden global lexer state.
+
+---
+
+# Lexer instance isolation
+
+State such as:
 
 ```text
-INDENT
-IDENT
-LPAREN
-STRING
-RPAREN
-DEDENT
+indent stack
+cursor
+line
+column
+group depth
+```
+
+must belong to a Lexer instance.
+
+Tokenizing one source must not affect another Lexer instance.
+
+A small regression test is appropriate.
+
+---
+
+# Unsupported syntax remains unsupported
+
+Do not weaken error behavior just to make integration tests pass.
+
+Examples that should remain unsupported unless already explicitly part of ARS 0.0.1:
+
+```text
+?
+!
+&&
+||
+```
+
+and unsupported escape sequences.
+
+Do not silently skip unknown characters.
+
+---
+
+# Error regression
+
+Keep targeted tests proving errors still occur for cases such as:
+
+- bare unsupported `?`;
+- bare unsupported `!`;
+- invalid string escape;
+- unterminated string;
+- invalid unmatched dedent;
+- leading indentation tab.
+
+Do not create a new general error framework in this milestone.
+
+---
+
+# No lexer-level grammar validation
+
+The lexer must still accept tokenizable but syntactically nonsensical streams.
+
+For example:
+
+```ars
+1 + * 2
+```
+
+can lex as:
+
+```text
+NUMBER
+PLUS
+STAR
+NUMBER
 EOF
 ```
 
-depending on final NEWLINE presence.
-
-Do not reject merely because it begins indented.
-
----
-
-## Multiline list suppresses indentation
-
-Source:
+Likewise:
 
 ```ars
-ports: [
-    22,
-    80,
-    443
-]
+if:
 ```
 
-must contain no INDENT/DEDENT caused by the list continuation.
+may lex successfully.
+
+The parser will reject malformed syntax later.
+
+Do not make the lexer a parser.
 
 ---
 
-## Multiline call suppresses indentation
+# Debug token output
 
-Source:
+Add a SMALL deterministic token formatting helper only if it can be done without introducing CLI or parser responsibilities.
 
-```ars
-print(
-    'one',
-    'two'
-)
+A suitable API would be something conceptually equivalent to:
+
+```python
+def format_tokens(tokens: list[Token]) -> str:
+    ...
 ```
 
-must contain no INDENT/DEDENT caused by continuation indentation.
+The exact module/location should follow the current repository architecture.
 
----
+A useful representation is one token per line, for example:
 
-## Multiline braces suppress indentation
-
-Source:
-
-```ars
-data: {
-    'one',
-    'two'
-}
+```text
+1:1   IDENT           'value'
+1:6   COLON           ':'
+1:8   NUMBER          10
+1:10  NEWLINE         '\n'
+2:1   EOF             None
 ```
 
-must not produce block INDENT/DEDENT merely because contents are indented.
+Exact spacing is not important.
+
+The following ARE important:
+
+- deterministic;
+- human readable;
+- token type visible;
+- token value visible;
+- line visible;
+- column visible.
+
+Do NOT add ANSI colors.
+
+Do NOT add logging dependencies.
+
+Do NOT build an interactive debugger.
+
+Do NOT make formatting part of token semantics.
 
 ---
 
-## Real block after grouping closes
+# Debug output and escaped values
 
-Example:
+Use a representation that makes invisible characters understandable.
 
-```ars
-ports: [
-    22,
-    80
-]
+For example Python-style `repr()` for debug display is acceptable:
 
-if ready:
-    print('yes')
+```text
+STRING  'hello\nworld'
 ```
 
-The list formatting must create no INDENT, while the `if` body must create exactly one.
+rather than printing an actual newline inside the debug table.
+
+This is debug formatting only.
+
+Do not change `Token.value`.
 
 ---
 
-## Group symbols inside string
+# Debug formatter placement
 
-Source:
+Prefer a small focused location.
 
-```ars
-"[{()}]"
+Acceptable approaches include:
+
+```text
+ars/lexer.py
 ```
 
-must not affect group-depth/indentation state.
+if it remains very small,
 
----
+or a dedicated module such as:
 
-## Group symbols inside comment
-
-A comment containing delimiters must not affect grouping state.
-
----
-
-## NEWLINE regression
-
-Physical blank/comment/grouped lines should preserve the project's existing NEWLINE policy.
-
-Do not change it as a side effect of indentation support.
-
----
-
-## Operator/literal regression
-
-Verify existing behavior remains correct for at least:
-
-```ars
-1..1000
-92.5%
-value ?? null
-status >= 500
-'hello\nworld'
+```text
+ars/debug.py
 ```
 
+if that produces cleaner separation.
+
+Do not introduce several new modules for one formatter.
+
 ---
 
-## Full regression
+# Do NOT add CLI commands
+
+Do NOT implement:
+
+```text
+ars lex
+ars tokens
+ars --dump-tokens
+```
+
+in this task.
+
+CLI integration can happen later when parser/runtime execution exists.
+
+This milestone only needs a reusable debug formatting primitive for developer tests/debugging.
+
+---
+
+# Test organization
+
+Create integration-focused tests separately from narrow lexer unit tests.
+
+Preferred location:
+
+```text
+tests/lexer/test_lexer_integration.py
+```
+
+If debug formatting is implemented, a small focused file such as:
+
+```text
+tests/lexer/test_token_debug.py
+```
+
+is acceptable.
+
+Do not rewrite all existing tests into the integration file.
+
+Existing narrow tests remain valuable.
+
+---
+
+# Avoid giant exact-token snapshots
+
+Do not make every integration test compare a 100-line manually typed token list unless necessary.
+
+Prefer readable assertions such as:
+
+- token type sequence;
+- selected token `(type, value)` pairs;
+- counts of INDENT/DEDENT;
+- selected positions;
+- EOF invariant.
+
+For one representative short source, a complete exact token sequence is appropriate.
+
+For larger programs, use focused structural assertions.
+
+---
+
+# Token helper in tests
+
+A small test-only helper such as:
+
+```python
+def types(tokens):
+    return [token.type for token in tokens]
+```
+
+or:
+
+```python
+def pairs(tokens):
+    return [(token.type, token.value) for token in tokens]
+```
+
+is appropriate.
+
+Avoid introducing production abstractions solely for test convenience.
+
+---
+
+# No refactor for aesthetics
+
+Do not perform broad lexer rewrites simply because all features are now present.
+
+Refactor production code ONLY when required to:
+
+- fix an integration bug;
+- remove clear duplicated logic that causes incorrect behavior;
+- add the small token debug formatter.
+
+Preserve working architecture.
+
+This task should stabilize, not reinvent, the lexer.
+
+---
+
+# Full regression suite
 
 Run:
 
@@ -1352,7 +790,58 @@ Run:
 python -m pytest
 ```
 
-All existing lexer tests must remain green.
+All previous lexer tests must remain green.
+
+Do not delete narrow tests simply because equivalent integration tests exist.
+
+---
+
+# Optional code quality check
+
+Review the completed lexer for obvious issues such as:
+
+- duplicated character-class rules;
+- duplicated token mappings;
+- accidental mutable global state;
+- raw Python exceptions escaping;
+- unreachable scanner branches;
+- lexer state persisting between instances.
+
+Fix only clear local issues.
+
+Do not perform unrelated architectural refactors.
+
+---
+
+# Explicitly out of scope
+
+Do NOT implement:
+
+- AST;
+- parser;
+- recursive descent parser;
+- Pratt parser;
+- expression precedence;
+- statement grammar;
+- block grammar validation;
+- validator;
+- interpreter;
+- scopes;
+- functions;
+- runtime;
+- WARN;
+- `except` semantics;
+- `when` semantics;
+- networking;
+- files;
+- processes;
+- concurrency;
+- f-strings;
+- interpolation;
+- CLI execution;
+- REPL.
+
+No new ARS syntax should be introduced by this milestone.
 
 ---
 
@@ -1360,22 +849,22 @@ All existing lexer tests must remain green.
 
 The task is complete when:
 
-1. INDENT is emitted on indentation increase.
-2. DEDENT is emitted on indentation decrease.
-3. Multiple DEDENTs work.
-4. arbitrary consistent space indentation widths work.
-5. invalid unmatched dedents fail lexically.
-6. blank lines do not affect indentation stack.
-7. comment-only lines do not affect indentation stack.
-8. EOF closes all remaining indentation levels.
-9. LF and CRLF work consistently.
-10. leading indentation tabs are rejected.
-11. indentation is suppressed inside `()`, `[]`, `{}`.
-12. strings/comments do not affect grouping depth.
-13. lexer does not validate whether indentation is grammatically expected.
-14. existing lexer functionality does not regress.
-15. full test suite passes.
-16. no parser functionality was implemented.
+1. realistic multi-line ARS programs tokenize successfully;
+2. all existing lexer features work together;
+3. comments and blank lines interact correctly with indentation;
+4. grouping suppresses INDENT/DEDENT correctly;
+5. longest-match operators remain correct;
+6. literal/operator ambiguities remain correct;
+7. strings isolate their contents from normal token scanning;
+8. LF and CRLF behavior is consistent;
+9. EOF appears exactly once and last;
+10. successful indentation structures close all levels before EOF;
+11. Lexer instances are deterministic and isolated;
+12. existing lexer errors still behave correctly;
+13. a small deterministic token debug formatter exists if cleanly appropriate;
+14. no parser behavior was introduced;
+15. no new language syntax was introduced;
+16. the complete test suite passes.
 
 ---
 
@@ -1385,7 +874,7 @@ Report:
 
 ## Implemented
 
-What was added.
+Summarize integration coverage and any small stabilization fixes.
 
 ## Files changed
 
@@ -1395,16 +884,30 @@ Exact files changed.
 
 Exact command and result.
 
+## Integration coverage
+
+Which realistic ARS programs/cases were tested.
+
 ## Decisions
 
-Only decisions explicitly authorized by this task.
+Only decisions authorized by the current task/specification.
 
 ## Ambiguities
 
-Any language-design ambiguity discovered.
+Any remaining lexer/specification ambiguity.
+
+## Lexer status
+
+Explicitly state whether:
+
+```text
+SOURCE → LEXER → TOKENS
+```
+
+can now be considered complete for the currently implemented ARS 0.0.1 lexical scope.
 
 ## Next milestone
 
-`Lexer: complete integration and debug token output`
+`AST foundation`
 
 Do not implement it.
