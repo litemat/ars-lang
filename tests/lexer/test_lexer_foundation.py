@@ -52,12 +52,12 @@ def test_mixed_line_endings_and_tabs_retain_positions() -> None:
 
 def test_unsupported_character_raises_lexer_error_at_its_position() -> None:
     with pytest.raises(LexerError) as error:
-        Lexer(" \n x").tokenize()
+        Lexer(" \n @").tokenize()
 
-    assert error.value.character == "x"
+    assert error.value.character == "@"
     assert error.value.line == 2
     assert error.value.column == 2
-    assert str(error.value) == "Unsupported character 'x' at line 2, column 2"
+    assert str(error.value) == "Unsupported character '@' at line 2, column 2"
 
 
 def test_bare_carriage_return_is_not_silently_skipped() -> None:

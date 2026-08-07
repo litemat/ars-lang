@@ -1,20 +1,16 @@
-# TASK 003 — Lexer: line comments
+# TASK 004 — Lexer: identifiers and keywords
 
 ## Goal
 
-Implement ARS single-line comments.
+Implement lexical recognition of ARS identifiers and reserved keywords.
 
-ARS line comments begin with:
+This task implements ONLY:
 
-```ars
---
-```
+- ordinary identifiers;
+- reserved keyword recognition;
+- boolean/null keyword recognition through the existing token model.
 
-and continue until the next physical newline or EOF.
-
-This task implements ONLY comment recognition and skipping.
-
-Do not implement identifiers, numbers, strings, general operators, indentation, parser functionality, or runtime functionality.
+Do not implement constants beginning with `#`, numbers, strings, punctuation, operators, member access, system flags, indentation, parser functionality, or runtime functionality.
 
 ---
 
@@ -25,10 +21,10 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant lexer/comment sections of `docs/specs/ARS_0.0.1.md`
+- relevant identifier/keyword sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
-- existing lexer tests
+- all existing lexer tests
 
 Current implementation target remains:
 
@@ -36,7 +32,7 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Do not implement requirements from later language versions.
+Do not implement requirements from ARS 0.0.2 or ARS 0.0.3.
 
 ---
 
@@ -49,230 +45,466 @@ The lexer currently supports:
 - horizontal whitespace skipping;
 - LF newlines;
 - CRLF newlines;
-- NEWLINE tokens;
+- NEWLINE;
 - EOF;
+- `--` line comments;
 - temporary `LexerError` for unsupported characters.
 
 Preserve all existing behavior.
 
 ---
 
-# Comment syntax
+# Identifier syntax
 
-ARS comments use:
-
-```ars
--- comment text
-```
-
-Everything after `--` until newline or EOF is ignored by the lexer.
-
-Example:
-
-```ars
--- hello
-```
-
-must produce:
+For this milestone, ordinary ARS identifiers follow:
 
 ```text
-NEWLINE
-EOF
+[A-Za-z_][A-Za-z0-9_]*
 ```
 
-The comment itself does NOT produce a token.
+Examples of valid identifiers:
+
+```ars
+server
+timeout
+node1
+db_primary
+_internal
+HTTP2
+a
+_
+```
+
+Identifiers are case-sensitive.
+
+Therefore these are distinct:
+
+```text
+server
+Server
+SERVER
+```
+
+Do not perform case normalization.
 
 ---
 
-# Comment at EOF
+# Identifier token
 
-Example:
-
-```ars
--- hello
-```
-
-with no trailing newline must produce:
+An ordinary identifier must emit:
 
 ```text
-EOF
+TokenType.IDENT
 ```
 
-The EOF position must still represent the position immediately after the final source character.
+with its source text as the token value.
+
+Example source:
+
+```ars
+server
+```
+
+Expected token conceptually:
+
+```python
+Token(
+    TokenType.IDENT,
+    "server",
+    line=1,
+    column=1,
+)
+```
+
+followed by EOF.
 
 ---
 
-# Inline comments
+# Keywords
 
-Comments may appear after whitespace or, eventually, after ARS expressions.
-
-For this milestone only whitespace/comment input needs to be lexable.
-
-Example:
+Use the existing keyword table from:
 
 ```text
-"    -- comment\n"
+ars/tokens.py
 ```
 
-must produce:
+Do not duplicate the keyword list inside `lexer.py`.
 
-```text
-NEWLINE
-EOF
-```
-
-Do NOT implement identifiers or expressions merely to test inline comments after code.
-
-Later, once identifiers exist:
-
-```ars
-value: 10 -- comment
-```
-
-will naturally work using the same comment logic.
-
----
-
-# Empty comments
-
-This is valid:
-
-```ars
---
-```
-
-It represents an empty comment.
-
-With a trailing newline:
-
-```text
-"--\n"
-```
-
-expected tokens:
-
-```text
-NEWLINE
-EOF
-```
-
-Without a trailing newline:
-
-```text
-"--"
-```
-
-expected:
-
-```text
-EOF
-```
-
----
-
-# Comment content
-
-The lexer must ignore arbitrary comment contents until newline.
-
-Examples include:
-
-```ars
--- hello world
--- 123 + 456
--- ??? ...
--- func if else
--- another -- marker
-```
-
-A second `--` inside an existing comment has no special meaning.
-
-Everything remains part of the same comment.
-
----
-
-# Newline ownership
-
-IMPORTANT:
-
-The comment scanner must NOT consume the newline as part of the comment.
-
-The existing newline logic remains responsible for emitting:
-
-```text
-NEWLINE
-```
+The lexer should scan an identifier-like word first, then determine whether it is a reserved keyword using the existing keyword lookup.
 
 Conceptually:
 
 ```text
-scan "-- hello"
-stop before "\n"
-existing newline scanner emits NEWLINE
+scan identifier text
+       ↓
+keyword_type(text)
+       ↓
+keyword token OR IDENT
 ```
-
-This avoids duplicating newline semantics.
 
 ---
 
-# CRLF
+# Reserved keywords currently defined
 
-Comments followed by CRLF must preserve existing CRLF behavior.
-
-Example:
+The current token model already contains keywords such as:
 
 ```text
-"-- comment\r\n"
+func
+return
+when
+
+if
+elif
+else
+
+for
+in
+by
+loop
+break
+continue
+collect
+
+except
+
+and
+or
+not
+is
+
+true
+false
+null
 ```
 
-expected:
+Do not add new keywords unless they are already explicitly required by the current ARS 0.0.1 specification and token model.
+
+In particular, do NOT introduce later-version resource words merely because they appear in future specifications.
+
+Words such as:
 
 ```text
+service
+disk
+systemd
+audit
+parallel
+http
+tcp
+log
+```
+
+must remain ordinary identifiers unless the current token model/specification explicitly defines them as keywords.
+
+---
+
+# Boolean and null values
+
+The existing token model uses dedicated token types:
+
+```text
+TRUE
+FALSE
+NULL
+```
+
+When the source contains:
+
+```ars
+true
+false
+null
+```
+
+emit their dedicated token types.
+
+Token values should represent their eventual semantic literal values consistently:
+
+```python
+true  -> True
+false -> False
+null  -> None
+```
+
+Do not merely store the strings `"true"`, `"false"`, `"null"` if the existing token-model conventions already establish semantic values.
+
+This decision should remain consistent with existing token tests.
+
+---
+
+# Keyword values
+
+For structural language keywords such as:
+
+```ars
+func
+return
+if
+for
+except
+```
+
+use a consistent token value policy.
+
+Preferred behavior:
+
+```python
+Token(TokenType.FUNC, "func", ...)
+Token(TokenType.RETURN, "return", ...)
+```
+
+unless the existing specification or implementation defines another representation.
+
+Do not invent semantic objects for structural keywords.
+
+---
+
+# Case sensitivity
+
+Keywords are lowercase and case-sensitive.
+
+Therefore:
+
+```ars
+func
+```
+
+is a keyword.
+
+But:
+
+```ars
+Func
+FUNC
+True
+TRUE
+Null
+```
+
+are ordinary identifiers.
+
+Do NOT normalize them to lowercase.
+
+---
+
+# Identifier boundaries
+
+The lexer must stop scanning an identifier when the next character cannot belong to the identifier.
+
+Examples:
+
+```text
+"abc def"
+```
+
+must produce two identifiers separated by skipped whitespace.
+
+```text
+"abc\n"
+```
+
+must produce:
+
+```text
+IDENT("abc")
 NEWLINE
 EOF
 ```
 
-Exactly one NEWLINE must be emitted.
-
----
-
-# Lexing priority
-
-`--` must be recognized as a comment opener before `-` is eventually implemented as the subtraction/minus token.
-
-Although `MINUS` lexing is NOT part of this task, design the comment recognition so that future longest-match behavior remains clear:
+A comment immediately following whitespace must continue to work:
 
 ```text
-"--" before "-"
+"abc -- comment\n"
 ```
 
-Do not implement `MINUS` yet.
+must produce:
+
+```text
+IDENT("abc")
+NEWLINE
+EOF
+```
+
+No comment token is emitted.
 
 ---
 
-# Recommended internal shape
+# Digits inside identifiers
 
-A helper such as:
+Digits are allowed after the first character.
+
+Valid:
+
+```ars
+server1
+http2
+node123
+a1b2
+```
+
+Invalid as an identifier start:
+
+```text
+1server
+```
+
+Numbers themselves are NOT implemented in this milestone.
+
+Therefore input beginning with a digit should still produce the current temporary unsupported-input behavior rather than silently becoming an identifier.
+
+Do not implement number literals yet.
+
+---
+
+# Underscores
+
+Underscores are valid both:
+
+- as the first identifier character;
+- inside an identifier.
+
+Examples:
+
+```ars
+_private
+db_primary
+node_1
+_
+```
+
+must be recognized as identifiers.
+
+---
+
+# Comments interaction
+
+Existing comment behavior must remain unchanged.
+
+Example:
+
+```ars
+server -- target server
+```
+
+must tokenize conceptually as:
+
+```text
+IDENT("server")
+NEWLINE
+EOF
+```
+
+when a newline follows the comment.
+
+Example:
+
+```ars
+server--comment
+```
+
+must tokenize as:
+
+```text
+IDENT("server")
+EOF
+```
+
+because once `server` ends, `--` starts a comment.
+
+Do not require whitespace before a comment marker.
+
+---
+
+# Position tracking
+
+Each identifier/keyword token must record the position of its FIRST character.
+
+Example:
+
+```text
+"   server"
+```
+
+must emit an identifier starting at:
+
+```text
+line 1
+column 4
+```
+
+Example:
+
+```text
+"\n  timeout"
+```
+
+must emit:
+
+```text
+NEWLINE at line 1 column 1
+IDENT("timeout") at line 2 column 3
+```
+
+EOF position must remain correct.
+
+---
+
+# Recommended implementation shape
+
+A small helper such as:
 
 ```python
-def _consume_comment(self) -> None:
+def _consume_identifier(self) -> Token:
     ...
 ```
 
 is appropriate.
 
-The exact name is not mandatory.
+Small character predicates are also acceptable, for example:
 
-It should consume characters until:
-
-```text
-LF
-CRLF
-EOF
+```python
+_is_identifier_start(...)
+_is_identifier_part(...)
 ```
 
-but leave the newline itself for existing newline handling.
+Avoid creating a generic scanner framework.
 
-Avoid unnecessary abstraction.
+The lexer should remain easy to read.
+
+---
+
+# Longest-match principle
+
+For identifiers, scan the entire valid identifier before keyword classification.
+
+Example:
+
+```ars
+ifelse
+```
+
+must be:
+
+```text
+IDENT("ifelse")
+```
+
+NOT:
+
+```text
+IF
+ELSE
+```
+
+Likewise:
+
+```ars
+return_value
+```
+
+must be one identifier.
+
+Keyword recognition happens only after the complete word has been scanned.
 
 ---
 
@@ -280,28 +512,34 @@ Avoid unnecessary abstraction.
 
 Do NOT implement:
 
-- `MINUS` tokenization;
-- arithmetic operators;
-- identifiers;
-- keywords;
-- constants;
+- `#constant`;
+- `CONSTANT_IDENT` scanning;
+- `.flag`;
+- member access;
+- `DOT`;
 - numbers;
+- floats;
 - durations;
 - percentages;
 - strings;
-- interpolated strings;
+- f-strings;
 - punctuation;
-- comparisons;
+- `:`;
+- arithmetic operators;
+- comparison operators;
 - ranges;
 - `??`;
 - INDENT;
 - DEDENT;
 - parser;
 - AST;
+- validator;
 - interpreter;
+- runtime;
 - WARN;
 - networking;
-- concurrency.
+- concurrency;
+- declarative resources.
 
 Do not begin the next milestone.
 
@@ -315,106 +553,81 @@ Add focused tests under:
 tests/lexer/
 ```
 
-At minimum cover:
+Prefer a dedicated file such as:
 
-## Comment with newline
+```text
+tests/lexer/test_identifiers.py
+```
+
+or another clear structure consistent with the project.
+
+At minimum cover the following.
+
+---
+
+## Basic identifier
 
 Source:
 
 ```text
-"-- hello\n"
+"server"
 ```
 
 Expected:
 
 ```text
-NEWLINE
+IDENT("server")
 EOF
 ```
 
 ---
 
-## Comment without final newline
+## Identifier with digits
 
 Source:
 
 ```text
-"-- hello"
+"node123"
 ```
 
 Expected:
 
 ```text
+IDENT("node123")
 EOF
 ```
 
 ---
 
-## Empty comment
+## Identifier with underscore
 
-Source:
-
-```text
-"--\n"
-```
-
-Expected:
+Sources such as:
 
 ```text
-NEWLINE
-EOF
+"_private"
+"db_primary"
+"node_1"
+"_"
 ```
+
+must each form one IDENT token.
 
 ---
 
-## Empty comment at EOF
+## Multiple identifiers
 
 Source:
 
 ```text
-"--"
+"server timeout host"
 ```
 
 Expected:
 
 ```text
-EOF
-```
-
----
-
-## Leading whitespace
-
-Source:
-
-```text
-"    -- hello\n"
-```
-
-Expected:
-
-```text
-NEWLINE
-EOF
-```
-
-Verify the NEWLINE position.
-
----
-
-## Multiple comments
-
-Source:
-
-```text
-"-- first\n-- second\n"
-```
-
-Expected:
-
-```text
-NEWLINE
-NEWLINE
+IDENT("server")
+IDENT("timeout")
+IDENT("host")
 EOF
 ```
 
@@ -422,59 +635,177 @@ Verify positions.
 
 ---
 
-## Comment containing future syntax
-
-Source containing:
-
-```ars
--- func test() >= 20 ?? 1..100
-```
-
-must not raise an error.
-
-The entire content is ignored.
-
----
-
-## Embedded comment marker
+## Identifier and newline
 
 Source:
 
 ```text
-"-- first -- second\n"
+"server\ntimeout"
 ```
 
-must still produce exactly:
+Expected:
 
 ```text
+IDENT("server")
+NEWLINE
+IDENT("timeout")
+EOF
+```
+
+Verify all source locations.
+
+---
+
+## Structural keywords
+
+Test every entry already present in:
+
+```text
+KEYWORDS
+```
+
+The lexer must emit the corresponding dedicated token type.
+
+Do not duplicate a hard-coded second keyword list in tests if the existing `KEYWORDS` mapping can be used safely.
+
+---
+
+## Boolean literals
+
+Source:
+
+```text
+"true false"
+```
+
+Expected token values:
+
+```text
+TRUE(True)
+FALSE(False)
+EOF
+```
+
+---
+
+## Null literal
+
+Source:
+
+```text
+"null"
+```
+
+Expected:
+
+```text
+NULL(None)
+EOF
+```
+
+---
+
+## Keyword case sensitivity
+
+Source:
+
+```text
+"func Func FUNC true True TRUE"
+```
+
+Expected conceptually:
+
+```text
+FUNC("func")
+IDENT("Func")
+IDENT("FUNC")
+TRUE(True)
+IDENT("True")
+IDENT("TRUE")
+EOF
+```
+
+---
+
+## Keyword prefix is not keyword
+
+Source:
+
+```text
+"ifelse return_value formatter"
+```
+
+Expected:
+
+```text
+IDENT("ifelse")
+IDENT("return_value")
+IDENT("formatter")
+EOF
+```
+
+---
+
+## Comments after identifiers
+
+Source:
+
+```text
+"server -- comment\n"
+```
+
+Expected:
+
+```text
+IDENT("server")
 NEWLINE
 EOF
 ```
 
 ---
 
-## CRLF comment
+## Comment without separating whitespace
 
 Source:
 
 ```text
-"-- comment\r\n"
+"server--comment"
 ```
 
-must produce exactly:
+Expected:
 
 ```text
-NEWLINE
+IDENT("server")
 EOF
 ```
 
 ---
 
-## Regression tests
+## Unsupported numeric start remains unsupported
 
-Run the entire test suite.
+Source:
 
-All existing token and lexer-foundation tests must continue to pass.
+```text
+"123"
+```
+
+must NOT be silently interpreted as an identifier.
+
+Until numeric literals are implemented, it should continue to raise the current lexer-level unsupported-input error.
+
+---
+
+## Regression
+
+Run the complete existing test suite.
+
+All previous:
+
+- token-model;
+- lexer-foundation;
+- comment
+
+tests must continue to pass.
 
 ---
 
@@ -482,17 +813,20 @@ All existing token and lexer-foundation tests must continue to pass.
 
 The task is complete when:
 
-1. `--` comments are recognized.
-2. Comment contents are ignored.
-3. Comments do not emit tokens.
-4. Newlines after comments still emit NEWLINE.
-5. Comments at EOF work.
-6. CRLF behavior remains correct.
-7. Position tracking remains correct.
-8. Unsupported non-comment characters still raise `LexerError`.
-9. Existing tests pass.
-10. New comment tests pass.
-11. No later lexer functionality was implemented.
+1. Ordinary identifiers are recognized.
+2. Identifier values preserve exact spelling.
+3. Identifier positions are correct.
+4. Digits work after the first character.
+5. Underscores work correctly.
+6. Existing keywords emit dedicated token types.
+7. `true`, `false`, and `null` have correct literal values.
+8. Keywords remain case-sensitive.
+9. Keyword prefixes remain ordinary identifiers.
+10. Existing comment behavior still works.
+11. Numeric literals are NOT implemented.
+12. Existing tests pass.
+13. New tests pass.
+14. No next-stage lexer functionality was implemented.
 
 ---
 
@@ -510,11 +844,11 @@ Exact files changed.
 
 ## Tests
 
-Exact commands and result.
+Exact command and result.
 
 ## Decisions
 
-Only decisions authorized by the task/spec.
+Only decisions authorized by the specification/task.
 
 ## Ambiguities
 
@@ -522,6 +856,6 @@ Any language-design ambiguity discovered.
 
 ## Next milestone
 
-`Lexer: identifiers and keywords`
+`Lexer: constant identifiers`
 
 Do not implement it.

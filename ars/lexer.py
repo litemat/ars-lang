@@ -1,6 +1,6 @@
 """Initial source traversal for the ARS lexer."""
 
-from ars.tokens import Token, TokenType
+from ars.tokens import Token, TokenType, keyword_type
 
 
 class LexerError(Exception):
@@ -25,7 +25,7 @@ class Lexer:
         self._column = 1
 
     def tokenize(self) -> list[Token]:
-        """Tokenize comments, horizontal whitespace, and physical line endings."""
+        """Tokenize identifiers, comments, whitespace, and physical line endings."""
 
         tokens: list[Token] = []
 
@@ -40,6 +40,8 @@ class Lexer:
                 character == "\r" and self._peek(1) == "\n"
             ):
                 tokens.append(self._consume_newline())
+            elif self._is_identifier_start(character):
+                tokens.append(self._consume_identifier())
             else:
                 raise LexerError(character, self._line, self._column)
 
@@ -87,3 +89,40 @@ class Lexer:
             ):
                 return
             self._advance()
+
+    def _consume_identifier(self) -> Token:
+        start_index = self._index
+        line = self._line
+        column = self._column
+
+        self._advance()
+        while self._is_identifier_part(self._peek()):
+            self._advance()
+
+        text = self._source[start_index : self._index]
+        token_type = keyword_type(text) or TokenType.IDENT
+
+        if token_type is TokenType.TRUE:
+            value: object = True
+        elif token_type is TokenType.FALSE:
+            value = False
+        elif token_type is TokenType.NULL:
+            value = None
+        else:
+            value = text
+
+        return Token(token_type, value, line, column)
+
+    @staticmethod
+    def _is_identifier_start(character: str | None) -> bool:
+        return character is not None and (
+            character == "_"
+            or "a" <= character <= "z"
+            or "A" <= character <= "Z"
+        )
+
+    @classmethod
+    def _is_identifier_part(cls, character: str | None) -> bool:
+        return cls._is_identifier_start(character) or (
+            character is not None and "0" <= character <= "9"
+        )
