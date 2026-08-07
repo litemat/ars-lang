@@ -25,7 +25,7 @@ class Lexer:
         self._column = 1
 
     def tokenize(self) -> list[Token]:
-        """Tokenize horizontal whitespace and physical line endings."""
+        """Tokenize comments, horizontal whitespace, and physical line endings."""
 
         tokens: list[Token] = []
 
@@ -34,6 +34,8 @@ class Lexer:
 
             if character in (" ", "\t"):
                 self._advance()
+            elif character == "-" and self._peek(1) == "-":
+                self._consume_comment()
             elif character == "\n" or (
                 character == "\r" and self._peek(1) == "\n"
             ):
@@ -74,3 +76,14 @@ class Lexer:
         self._advance()
 
         return Token(TokenType.NEWLINE, "\n", line, column)
+
+    def _consume_comment(self) -> None:
+        self._advance()
+        self._advance()
+
+        while not self._at_end():
+            if self._peek() == "\n" or (
+                self._peek() == "\r" and self._peek(1) == "\n"
+            ):
+                return
+            self._advance()

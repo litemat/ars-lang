@@ -1,378 +1,230 @@
-# TASK 002 — Lexer foundation: cursor, whitespace, NEWLINE and EOF
+# TASK 003 — Lexer: line comments
 
 ## Goal
 
-Create the initial ARS lexer infrastructure.
+Implement ARS single-line comments.
 
-This task implements ONLY:
+ARS line comments begin with:
 
-- source traversal;
-- cursor/source position tracking;
-- horizontal whitespace handling;
-- NEWLINE tokenization;
-- EOF emission.
+```ars
+--
+```
 
-Do not implement identifiers, numbers, strings, comments, operators, keywords, indentation blocks, or any parser functionality yet.
+and continue until the next physical newline or EOF.
+
+This task implements ONLY comment recognition and skipping.
+
+Do not implement identifiers, numbers, strings, general operators, indentation, parser functionality, or runtime functionality.
 
 ---
 
-## Required reading
+# Required reading
 
-Read:
+Before editing code, read:
 
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- the lexer-related section of `docs/specs/ARS_0.0.1.md`
+- relevant lexer/comment sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
+- `ars/lexer.py`
 - existing lexer tests
 
-Current implementation target remains ARS 0.0.1.
+Current implementation target remains:
 
-Later specifications may be consulted only to avoid architectural dead ends.
+```text
+ARS 0.0.1
+```
 
-Do not implement later-version language features.
+Do not implement requirements from later language versions.
 
 ---
 
-# Existing token model
+# Existing lexer behavior
 
-Reuse:
+The lexer currently supports:
 
-`ars/tokens.py`
+- source traversal;
+- 1-based line/column tracking;
+- horizontal whitespace skipping;
+- LF newlines;
+- CRLF newlines;
+- NEWLINE tokens;
+- EOF;
+- temporary `LexerError` for unsupported characters.
 
-Do not duplicate token types.
-
-The lexer must emit existing `Token` objects.
-
-Token source coordinates are 1-based:
-
-```text
-first line   = 1
-first column = 1
-```
+Preserve all existing behavior.
 
 ---
 
-# Required implementation
+# Comment syntax
 
-Create:
+ARS comments use:
 
-```text
-ars/lexer.py
+```ars
+-- comment text
 ```
 
-Implement a `Lexer` capable of traversing an ARS source string.
-
-Recommended public shape:
-
-```python
-lexer = Lexer(source)
-tokens = lexer.tokenize()
-```
-
-The exact internal design may differ if there is a clear architectural reason.
-
----
-
-# Source cursor
-
-The lexer must track at minimum:
-
-```text
-current character/index
-line
-column
-```
-
-It should provide small internal helpers such as:
-
-```text
-peek
-advance
-emit
-at_end
-```
-
-or equivalent abstractions.
-
-Do not create unnecessary generic lexer frameworks.
-
----
-
-# Horizontal whitespace
-
-For this task, horizontal spaces and tabs outside meaningful tokens are skipped.
+Everything after `--` until newline or EOF is ignored by the lexer.
 
 Example:
 
 ```ars
-
+-- hello
 ```
 
-must not emit whitespace tokens.
+must produce:
+
+```text
+NEWLINE
+EOF
+```
+
+The comment itself does NOT produce a token.
+
+---
+
+# Comment at EOF
+
+Example:
+
+```ars
+-- hello
+```
+
+with no trailing newline must produce:
+
+```text
+EOF
+```
+
+The EOF position must still represent the position immediately after the final source character.
+
+---
+
+# Inline comments
+
+Comments may appear after whitespace or, eventually, after ARS expressions.
+
+For this milestone only whitespace/comment input needs to be lexable.
+
+Example:
+
+```text
+"    -- comment\n"
+```
+
+must produce:
+
+```text
+NEWLINE
+EOF
+```
+
+Do NOT implement identifiers or expressions merely to test inline comments after code.
+
+Later, once identifiers exist:
+
+```ars
+value: 10 -- comment
+```
+
+will naturally work using the same comment logic.
+
+---
+
+# Empty comments
+
+This is valid:
+
+```ars
+--
+```
+
+It represents an empty comment.
+
+With a trailing newline:
+
+```text
+"--\n"
+```
+
+expected tokens:
+
+```text
+NEWLINE
+EOF
+```
+
+Without a trailing newline:
+
+```text
+"--"
+```
+
+expected:
+
+```text
+EOF
+```
+
+---
+
+# Comment content
+
+The lexer must ignore arbitrary comment contents until newline.
+
+Examples include:
+
+```ars
+-- hello world
+-- 123 + 456
+-- ??? ...
+-- func if else
+-- another -- marker
+```
+
+A second `--` inside an existing comment has no special meaning.
+
+Everything remains part of the same comment.
+
+---
+
+# Newline ownership
 
 IMPORTANT:
 
-Do not implement indentation semantics yet.
+The comment scanner must NOT consume the newline as part of the comment.
 
-Leading spaces must not emit `INDENT` or `DEDENT` in this task.
-
-That is a later milestone.
-
-The implementation must nevertheless preserve enough position information to implement indentation correctly later.
-
----
-
-# NEWLINE
-
-A physical source newline emits:
-
-```text
-TokenType.NEWLINE
-```
-
-Example source:
-
-```text
-\n
-```
-
-produces:
+The existing newline logic remains responsible for emitting:
 
 ```text
 NEWLINE
-EOF
 ```
+
+Conceptually:
+
+```text
+scan "-- hello"
+stop before "\n"
+existing newline scanner emits NEWLINE
+```
+
+This avoids duplicating newline semantics.
+
+---
+
+# CRLF
+
+Comments followed by CRLF must preserve existing CRLF behavior.
 
 Example:
 
 ```text
-\n\n
+"-- comment\r\n"
 ```
 
-produces:
-
-```text
-NEWLINE
-NEWLINE
-EOF
-```
-
-Use sensible token values consistently.
-
-For example:
-
-```python
-Token(
-    TokenType.NEWLINE,
-    "\n",
-    line=1,
-    column=1,
-)
-```
-
-is acceptable.
-
----
-
-# Line endings
-
-Support at minimum:
-
-```text
-LF   \n
-CRLF \r\n
-```
-
-A CRLF sequence must behave as ONE logical newline.
-
-Do not emit two NEWLINE tokens for `\r\n`.
-
-The next token after a newline starts on:
-
-```text
-line + 1
-column = 1
-```
-
----
-
-# EOF
-
-Every token stream must end with exactly one:
-
-```text
-TokenType.EOF
-```
-
-Even an empty file must produce:
-
-```text
-EOF
-```
-
-EOF must retain a sensible source position representing the location immediately after the final source character.
-
----
-
-# Unknown characters
-
-Do NOT implement general unknown-character diagnostics yet unless required by the existing architecture.
-
-This task only needs to lex inputs consisting of whitespace/newlines.
-
-If non-whitespace content is encountered, it is acceptable for the current lexer to raise a clearly named temporary lexer error such as:
-
-```text
-LexerError
-```
-
-or another minimal project-specific error.
-
-Do not silently skip unknown characters.
-
-Do not expose raw Python exceptions such as:
-
-```text
-IndexError
-KeyError
-```
-
-to the caller.
-
----
-
-# Explicitly out of scope
-
-Do NOT implement:
-
-- identifiers;
-- keywords;
-- constants beginning with `#`;
-- numeric literals;
-- duration literals;
-- percentage literals;
-- strings;
-- interpolated strings;
-- comments;
-- punctuation;
-- arithmetic operators;
-- comparison operators;
-- range `..`;
-- null coalescing `??`;
-- INDENT;
-- DEDENT;
-- parser;
-- AST;
-- interpreter;
-- runtime;
-- WARN;
-- `except`;
-- `when`;
-- networking;
-- concurrency.
-
-Do not opportunistically start the next lexer milestone.
-
----
-
-# Tests
-
-Create/update tests under:
-
-```text
-tests/lexer/
-```
-
-At minimum test:
-
-## Empty source
-
-```text
-""
-```
-
-Expected:
-
-```text
-EOF
-```
-
----
-
-## One newline
-
-```text
-"\n"
-```
-
-Expected:
-
-```text
-NEWLINE
-EOF
-```
-
----
-
-## Multiple newlines
-
-```text
-"\n\n\n"
-```
-
-Expected:
-
-```text
-NEWLINE
-NEWLINE
-NEWLINE
-EOF
-```
-
----
-
-## Horizontal whitespace only
-
-Example:
-
-```text
-"    \t   "
-```
-
-Expected:
-
-```text
-EOF
-```
-
----
-
-## Whitespace around newline
-
-Example:
-
-```text
-"   \n    "
-```
-
-Expected:
-
-```text
-NEWLINE
-EOF
-```
-
----
-
-## CRLF
-
-```text
-"\r\n"
-```
-
-Expected:
+expected:
 
 ```text
 NEWLINE
@@ -383,62 +235,246 @@ Exactly one NEWLINE must be emitted.
 
 ---
 
-## Position tracking
+# Lexing priority
 
-Verify line and column values.
+`--` must be recognized as a comment opener before `-` is eventually implemented as the subtraction/minus token.
 
-At minimum prove that:
+Although `MINUS` lexing is NOT part of this task, design the comment recognition so that future longest-match behavior remains clear:
 
 ```text
-NEWLINE at first physical newline
+"--" before "-"
 ```
 
-has the correct starting location and that EOF after a newline is located at:
+Do not implement `MINUS` yet.
 
-```text
-line 2
-column 1
+---
+
+# Recommended internal shape
+
+A helper such as:
+
+```python
+def _consume_comment(self) -> None:
+    ...
 ```
 
-for:
+is appropriate.
+
+The exact name is not mandatory.
+
+It should consume characters until:
 
 ```text
-"\n"
+LF
+CRLF
+EOF
+```
+
+but leave the newline itself for existing newline handling.
+
+Avoid unnecessary abstraction.
+
+---
+
+# Explicitly out of scope
+
+Do NOT implement:
+
+- `MINUS` tokenization;
+- arithmetic operators;
+- identifiers;
+- keywords;
+- constants;
+- numbers;
+- durations;
+- percentages;
+- strings;
+- interpolated strings;
+- punctuation;
+- comparisons;
+- ranges;
+- `??`;
+- INDENT;
+- DEDENT;
+- parser;
+- AST;
+- interpreter;
+- WARN;
+- networking;
+- concurrency.
+
+Do not begin the next milestone.
+
+---
+
+# Tests
+
+Add focused tests under:
+
+```text
+tests/lexer/
+```
+
+At minimum cover:
+
+## Comment with newline
+
+Source:
+
+```text
+"-- hello\n"
+```
+
+Expected:
+
+```text
+NEWLINE
+EOF
 ```
 
 ---
 
-## Existing tests
+## Comment without final newline
 
-All existing token tests must continue to pass.
+Source:
 
-Run the entire test suite, not only the new lexer tests.
+```text
+"-- hello"
+```
+
+Expected:
+
+```text
+EOF
+```
 
 ---
 
-# Architectural constraints
+## Empty comment
 
-The lexer must only perform lexical analysis.
-
-It must NOT:
-
-- understand variable semantics;
-- build AST nodes;
-- evaluate expressions;
-- know about runtime scopes;
-- execute ARS code.
-
-Maintain the pipeline:
+Source:
 
 ```text
-source
-  ↓
-Lexer
-  ↓
-Tokens
+"--\n"
 ```
 
-Nothing beyond that belongs in this task.
+Expected:
+
+```text
+NEWLINE
+EOF
+```
+
+---
+
+## Empty comment at EOF
+
+Source:
+
+```text
+"--"
+```
+
+Expected:
+
+```text
+EOF
+```
+
+---
+
+## Leading whitespace
+
+Source:
+
+```text
+"    -- hello\n"
+```
+
+Expected:
+
+```text
+NEWLINE
+EOF
+```
+
+Verify the NEWLINE position.
+
+---
+
+## Multiple comments
+
+Source:
+
+```text
+"-- first\n-- second\n"
+```
+
+Expected:
+
+```text
+NEWLINE
+NEWLINE
+EOF
+```
+
+Verify positions.
+
+---
+
+## Comment containing future syntax
+
+Source containing:
+
+```ars
+-- func test() >= 20 ?? 1..100
+```
+
+must not raise an error.
+
+The entire content is ignored.
+
+---
+
+## Embedded comment marker
+
+Source:
+
+```text
+"-- first -- second\n"
+```
+
+must still produce exactly:
+
+```text
+NEWLINE
+EOF
+```
+
+---
+
+## CRLF comment
+
+Source:
+
+```text
+"-- comment\r\n"
+```
+
+must produce exactly:
+
+```text
+NEWLINE
+EOF
+```
+
+---
+
+## Regression tests
+
+Run the entire test suite.
+
+All existing token and lexer-foundation tests must continue to pass.
 
 ---
 
@@ -446,16 +482,17 @@ Nothing beyond that belongs in this task.
 
 The task is complete when:
 
-1. `ars/lexer.py` exists.
-2. Empty input emits exactly one EOF.
-3. LF newlines emit NEWLINE.
-4. CRLF emits one NEWLINE.
-5. Horizontal whitespace is skipped.
-6. Source positions are correct.
-7. Unknown non-supported input is not silently discarded.
-8. Existing tests still pass.
-9. New tests pass.
-10. No next-stage lexer features were implemented.
+1. `--` comments are recognized.
+2. Comment contents are ignored.
+3. Comments do not emit tokens.
+4. Newlines after comments still emit NEWLINE.
+5. Comments at EOF work.
+6. CRLF behavior remains correct.
+7. Position tracking remains correct.
+8. Unsupported non-comment characters still raise `LexerError`.
+9. Existing tests pass.
+10. New comment tests pass.
+11. No later lexer functionality was implemented.
 
 ---
 
@@ -469,15 +506,15 @@ What was added.
 
 ## Files changed
 
-Exact files.
+Exact files changed.
 
 ## Tests
 
-Exact commands and results.
+Exact commands and result.
 
 ## Decisions
 
-Only decisions already permitted by this task/specification.
+Only decisions authorized by the task/spec.
 
 ## Ambiguities
 
@@ -485,6 +522,6 @@ Any language-design ambiguity discovered.
 
 ## Next milestone
 
-`Lexer: comments`
+`Lexer: identifiers and keywords`
 
-Do not implement that milestone.
+Do not implement it.

@@ -1,0 +1,755 @@
+warning: in the working copy of 'ars/lexer.py', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/ars/__pycache__/lexer.cpython-313.pyc b/ars/__pycache__/lexer.cpython-313.pyc[m
+[1mindex 1e6be83..6b25041 100644[m
+Binary files a/ars/__pycache__/lexer.cpython-313.pyc and b/ars/__pycache__/lexer.cpython-313.pyc differ
+[1mdiff --git a/ars/lexer.py b/ars/lexer.py[m
+[1mindex 511b1f6..92d44c8 100644[m
+[1m--- a/ars/lexer.py[m
+[1m+++ b/ars/lexer.py[m
+[36m@@ -25,7 +25,7 @@[m [mclass Lexer:[m
+         self._column = 1[m
+ [m
+     def tokenize(self) -> list[Token]:[m
+[31m-        """Tokenize horizontal whitespace and physical line endings."""[m
+[32m+[m[32m        """Tokenize comments, horizontal whitespace, and physical line endings."""[m
+ [m
+         tokens: list[Token] = [][m
+ [m
+[36m@@ -34,6 +34,8 @@[m [mclass Lexer:[m
+ [m
+             if character in (" ", "\t"):[m
+                 self._advance()[m
+[32m+[m[32m            elif character == "-" and self._peek(1) == "-":[m
+[32m+[m[32m                self._consume_comment()[m
+             elif character == "\n" or ([m
+                 character == "\r" and self._peek(1) == "\n"[m
+             ):[m
+[36m@@ -74,3 +76,14 @@[m [mclass Lexer:[m
+         self._advance()[m
+ [m
+         return Token(TokenType.NEWLINE, "\n", line, column)[m
+[32m+[m
+[32m+[m[32m    def _consume_comment(self) -> None:[m
+[32m+[m[32m        self._advance()[m
+[32m+[m[32m        self._advance()[m
+[32m+[m
+[32m+[m[32m        while not self._at_end():[m
+[32m+[m[32m            if self._peek() == "\n" or ([m
+[32m+[m[32m                self._peek() == "\r" and self._peek(1) == "\n"[m
+[32m+[m[32m            ):[m
+[32m+[m[32m                return[m
+[32m+[m[32m            self._advance()[m
+[1mdiff --git a/tasks/CURRENT.md b/tasks/CURRENT.md[m
+[1mindex 4576126..1b06905 100644[m
+[1m--- a/tasks/CURRENT.md[m
+[1m+++ b/tasks/CURRENT.md[m
+[36m@@ -1,245 +1,278 @@[m
+[31m-# TASK 002 — Lexer foundation: cursor, whitespace, NEWLINE and EOF[m
+[32m+[m[32m# TASK 003 — Lexer: line comments[m
+ [m
+ ## Goal[m
+ [m
+[31m-Create the initial ARS lexer infrastructure.[m
+[32m+[m[32mImplement ARS single-line comments.[m
+ [m
+[31m-This task implements ONLY:[m
+[32m+[m[32mARS line comments begin with:[m
+ [m
+[31m-- source traversal;[m
+[31m-- cursor/source position tracking;[m
+[31m-- horizontal whitespace handling;[m
+[31m-- NEWLINE tokenization;[m
+[31m-- EOF emission.[m
+[32m+[m[32m```ars[m
+[32m+[m[32m--[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mand continue until the next physical newline or EOF.[m
+ [m
+[31m-Do not implement identifiers, numbers, strings, comments, operators, keywords, indentation blocks, or any parser functionality yet.[m
+[32m+[m[32mThis task implements ONLY comment recognition and skipping.[m
+[32m+[m
+[32m+[m[32mDo not implement identifiers, numbers, strings, general operators, indentation, parser functionality, or runtime functionality.[m
+ [m
+ ---[m
+ [m
+[31m-## Required reading[m
+[32m+[m[32m# Required reading[m
+ [m
+[31m-Read:[m
+[32m+[m[32mBefore editing code, read:[m
+ [m
+ - `AGENTS.md`[m
+ - `docs/CURRENT.md`[m
+ - `tasks/CURRENT.md`[m
+[31m-- the lexer-related section of `docs/specs/ARS_0.0.1.md`[m
+[32m+[m[32m- relevant lexer/comment sections of `docs/specs/ARS_0.0.1.md`[m
+ - `ars/tokens.py`[m
+[32m+[m[32m- `ars/lexer.py`[m
+ - existing lexer tests[m
+ [m
+[31m-Current implementation target remains ARS 0.0.1.[m
+[32m+[m[32mCurrent implementation target remains:[m
+ [m
+[31m-Later specifications may be consulted only to avoid architectural dead ends.[m
+[32m+[m[32m```text[m
+[32m+[m[32mARS 0.0.1[m
+[32m+[m[32m```[m
+ [m
+[31m-Do not implement later-version language features.[m
+[32m+[m[32mDo not implement requirements from later language versions.[m
+ [m
+ ---[m
+ [m
+[31m-# Existing token model[m
+[32m+[m[32m# Existing lexer behavior[m
+ [m
+[31m-Reuse:[m
+[32m+[m[32mThe lexer currently supports:[m
+ [m
+[31m-`ars/tokens.py`[m
+[32m+[m[32m- source traversal;[m
+[32m+[m[32m- 1-based line/column tracking;[m
+[32m+[m[32m- horizontal whitespace skipping;[m
+[32m+[m[32m- LF newlines;[m
+[32m+[m[32m- CRLF newlines;[m
+[32m+[m[32m- NEWLINE tokens;[m
+[32m+[m[32m- EOF;[m
+[32m+[m[32m- temporary `LexerError` for unsupported characters.[m
+ [m
+[31m-Do not duplicate token types.[m
+[32m+[m[32mPreserve all existing behavior.[m
+ [m
+[31m-The lexer must emit existing `Token` objects.[m
+[32m+[m[32m---[m
+ [m
+[31m-Token source coordinates are 1-based:[m
+[32m+[m[32m# Comment syntax[m
+ [m
+[31m-```text[m
+[31m-first line   = 1[m
+[31m-first column = 1[m
+[31m-```[m
+[32m+[m[32mARS comments use:[m
+ [m
+[31m----[m
+[32m+[m[32m```ars[m
+[32m+[m[32m-- comment text[m
+[32m+[m[32m```[m
+ [m
+[31m-# Required implementation[m
+[32m+[m[32mEverything after `--` until newline or EOF is ignored by the lexer.[m
+ [m
+[31m-Create:[m
+[32m+[m[32mExample:[m
+ [m
+[31m-```text[m
+[31m-ars/lexer.py[m
+[32m+[m[32m```ars[m
+[32m+[m[32m-- hello[m
+ ```[m
+ [m
+[31m-Implement a `Lexer` capable of traversing an ARS source string.[m
+[31m-[m
+[31m-Recommended public shape:[m
+[32m+[m[32mmust produce:[m
+ [m
+[31m-```python[m
+[31m-lexer = Lexer(source)[m
+[31m-tokens = lexer.tokenize()[m
+[32m+[m[32m```text[m
+[32m+[m[32mNEWLINE[m
+[32m+[m[32mEOF[m
+ ```[m
+ [m
+[31m-The exact internal design may differ if there is a clear architectural reason.[m
+[32m+[m[32mThe comment itself does NOT produce a token.[m
+ [m
+ ---[m
+ [m
+[31m-# Source cursor[m
+[32m+[m[32m# Comment at EOF[m
+ [m
+[31m-The lexer must track at minimum:[m
+[32m+[m[32mExample:[m
+ [m
+[31m-```text[m
+[31m-current character/index[m
+[31m-line[m
+[31m-column[m
+[32m+[m[32m```ars[m
+[32m+[m[32m-- hello[m
+ ```[m
+ [m
+[31m-It should provide small internal helpers such as:[m
+[32m+[m[32mwith no trailing newline must produce:[m
+ [m
+ ```text[m
+[31m-peek[m
+[31m-advance[m
+[31m-emit[m
+[31m-at_end[m
+[32m+[m[32mEOF[m
+ ```[m
+ [m
+[31m-or equivalent abstractions.[m
+[31m-[m
+[31m-Do not create unnecessary generic lexer frameworks.[m
+[32m+[m[32mThe EOF position must still represent the position immediately after the final source character.[m
+ [m
+ ---[m
+ [m
+[31m-# Horizontal whitespace[m
+[32m+[m[32m# Inline comments[m
+ [m
+[31m-For this task, horizontal spaces and tabs outside meaningful tokens are skipped.[m
+[32m+[m[32mComments may appear after whitespace or, eventually, after ARS expressions.[m
+ [m
+[31m-Example:[m
+[32m+[m[32mFor this milestone only whitespace/comment input needs to be lexable.[m
+ [m
+[31m-```ars[m
+[32m+[m[32mExample:[m
+ [m
+[32m+[m[32m```text[m
+[32m+[m[32m"    -- comment\n"[m
+ ```[m
+ [m
+[31m-must not emit whitespace tokens.[m
+[32m+[m[32mmust produce:[m
+ [m
+[31m-IMPORTANT:[m
+[32m+[m[32m```text[m
+[32m+[m[32mNEWLINE[m
+[32m+[m[32mEOF[m
+[32m+[m[32m```[m
+ [m
+[31m-Do not implement indentation semantics yet.[m
+[32m+[m[32mDo NOT implement identifiers or expressions merely to test inline comments after code.[m
+ [m
+[31m-Leading spaces must not emit `INDENT` or `DEDENT` in this task.[m
+[32m+[m[32mLater, once identifiers exist:[m
+ [m
+[31m-That is a later milestone.[m
+[32m+[m[32m```ars[m
+[32m+[m[32mvalue: 10 -- comment[m
+[32m+[m[32m```[m
+ [m
+[31m-The implementation must nevertheless preserve enough position information to implement indentation correctly later.[m
+[32m+[m[32mwill naturally work using the same comment logic.[m
+ [m
+ ---[m
+ [m
+[31m-# NEWLINE[m
+[32m+[m[32m# Empty comments[m
+ [m
+[31m-A physical source newline emits:[m
+[32m+[m[32mThis is valid:[m
+ [m
+[31m-```text[m
+[31m-TokenType.NEWLINE[m
+[32m+[m[32m```ars[m
+[32m+[m[32m--[m
+ ```[m
+ [m
+[31m-Example source:[m
+[32m+[m[32mIt represents an empty comment.[m
+[32m+[m
+[32m+[m[32mWith a trailing newline:[m
+ [m
+ ```text[m
+[31m-\n[m
+[32m+[m[32m"--\n"[m
+ ```[m
+ [m
+[31m-produces:[m
+[32m+[m[32mexpected tokens:[m
+ [m
+ ```text[m
+ NEWLINE[m
+ EOF[m
+ ```[m
+ [m
+[31m-Example:[m
+[32m+[m[32mWithout a trailing newline:[m
+ [m
+ ```text[m
+[31m-\n\n[m
+[32m+[m[32m"--"[m
+ ```[m
+ [m
+[31m-produces:[m
+[32m+[m[32mexpected:[m
+ [m
+ ```text[m
+[31m-NEWLINE[m
+[31m-NEWLINE[m
+ EOF[m
+ ```[m
+ [m
+[31m-Use sensible token values consistently.[m
+[32m+[m[32m---[m
+ [m
+[31m-For example:[m
+[32m+[m[32m# Comment content[m
+ [m
+[31m-```python[m
+[31m-Token([m
+[31m-    TokenType.NEWLINE,[m
+[31m-    "\n",[m
+[31m-    line=1,[m
+[31m-    column=1,[m
+[31m-)[m
+[32m+[m[32mThe lexer must ignore arbitrary comment contents until newline.[m
+[32m+[m
+[32m+[m[32mExamples include:[m
+[32m+[m
+[32m+[m[32m```ars[m
+[32m+[m[32m-- hello world[m
+[32m+[m[32m-- 123 + 456[m
+[32m+[m[32m-- ??? ...[m
+[32m+[m[32m-- func if else[m
+[32m+[m[32m-- another -- marker[m
+ ```[m
+ [m
+[31m-is acceptable.[m
+[32m+[m[32mA second `--` inside an existing comment has no special meaning.[m
+[32m+[m
+[32m+[m[32mEverything remains part of the same comment.[m
+ [m
+ ---[m
+ [m
+[31m-# Line endings[m
+[32m+[m[32m# Newline ownership[m
+ [m
+[31m-Support at minimum:[m
+[32m+[m[32mIMPORTANT:[m
+ [m
+[31m-```text[m
+[31m-LF   \n[m
+[31m-CRLF \r\n[m
+[31m-```[m
+[32m+[m[32mThe comment scanner must NOT consume the newline as part of the comment.[m
+ [m
+[31m-A CRLF sequence must behave as ONE logical newline.[m
+[32m+[m[32mThe existing newline logic remains responsible for emitting:[m
+ [m
+[31m-Do not emit two NEWLINE tokens for `\r\n`.[m
+[32m+[m[32m```text[m
+[32m+[m[32mNEWLINE[m
+[32m+[m[32m```[m
+ [m
+[31m-The next token after a newline starts on:[m
+[32m+[m[32mConceptually:[m
+ [m
+ ```text[m
+[31m-line + 1[m
+[31m-column = 1[m
+[32m+[m[32mscan "-- hello"[m
+[32m+[m[32mstop before "\n"[m
+[32m+[m[32mexisting newline scanner emits NEWLINE[m
+ ```[m
+ [m
+[32m+[m[32mThis avoids duplicating newline semantics.[m
+[32m+[m
+ ---[m
+ [m
+[31m-# EOF[m
+[32m+[m[32m# CRLF[m
+ [m
+[31m-Every token stream must end with exactly one:[m
+[32m+[m[32mComments followed by CRLF must preserve existing CRLF behavior.[m
+[32m+[m
+[32m+[m[32mExample:[m
+ [m
+ ```text[m
+[31m-TokenType.EOF[m
+[32m+[m[32m"-- comment\r\n"[m
+ ```[m
+ [m
+[31m-Even an empty file must produce:[m
+[32m+[m[32mexpected:[m
+ [m
+ ```text[m
+[32m+[m[32mNEWLINE[m
+ EOF[m
+ ```[m
+ [m
+[31m-EOF must retain a sensible source position representing the location immediately after the final source character.[m
+[32m+[m[32mExactly one NEWLINE must be emitted.[m
+ [m
+ ---[m
+ [m
+[31m-# Unknown characters[m
+[31m-[m
+[31m-Do NOT implement general unknown-character diagnostics yet unless required by the existing architecture.[m
+[32m+[m[32m# Lexing priority[m
+ [m
+[31m-This task only needs to lex inputs consisting of whitespace/newlines.[m
+[32m+[m[32m`--` must be recognized as a comment opener before `-` is eventually implemented as the subtraction/minus token.[m
+ [m
+[31m-If non-whitespace content is encountered, it is acceptable for the current lexer to raise a clearly named temporary lexer error such as:[m
+[32m+[m[32mAlthough `MINUS` lexing is NOT part of this task, design the comment recognition so that future longest-match behavior remains clear:[m
+ [m
+ ```text[m
+[31m-LexerError[m
+[32m+[m[32m"--" before "-"[m
+ ```[m
+ [m
+[31m-or another minimal project-specific error.[m
+[32m+[m[32mDo not implement `MINUS` yet.[m
+[32m+[m
+[32m+[m[32m---[m
+[32m+[m
+[32m+[m[32m# Recommended internal shape[m
+[32m+[m
+[32m+[m[32mA helper such as:[m
+[32m+[m
+[32m+[m[32m```python[m
+[32m+[m[32mdef _consume_comment(self) -> None:[m
+[32m+[m[32m    ...[m
+[32m+[m[32m```[m
+ [m
+[31m-Do not silently skip unknown characters.[m
+[32m+[m[32mis appropriate.[m
+ [m
+[31m-Do not expose raw Python exceptions such as:[m
+[32m+[m[32mThe exact name is not mandatory.[m
+[32m+[m
+[32m+[m[32mIt should consume characters until:[m
+ [m
+ ```text[m
+[31m-IndexError[m
+[31m-KeyError[m
+[32m+[m[32mLF[m
+[32m+[m[32mCRLF[m
+[32m+[m[32mEOF[m
+ ```[m
+ [m
+[31m-to the caller.[m
+[32m+[m[32mbut leave the newline itself for existing newline handling.[m
+[32m+[m
+[32m+[m[32mAvoid unnecessary abstraction.[m
+ [m
+ ---[m
+ [m
+[36m@@ -247,98 +280,99 @@[m [mto the caller.[m
+ [m
+ Do NOT implement:[m
+ [m
+[32m+[m[32m- `MINUS` tokenization;[m
+[32m+[m[32m- arithmetic operators;[m
+ - identifiers;[m
+ - keywords;[m
+[31m-- constants beginning with `#`;[m
+[31m-- numeric literals;[m
+[31m-- duration literals;[m
+[31m-- percentage literals;[m
+[32m+[m[32m- constants;[m
+[32m+[m[32m- numbers;[m
+[32m+[m[32m- durations;[m
+[32m+[m[32m- percentages;[m
+ - strings;[m
+ - interpolated strings;[m
+[31m-- comments;[m
+ - punctuation;[m
+[31m-- arithmetic operators;[m
+[31m-- comparison operators;[m
+[31m-- range `..`;[m
+[31m-- null coalescing `??`;[m
+[32m+[m[32m- comparisons;[m
+[32m+[m[32m- ranges;[m
+[32m+[m[32m- `??`;[m
+ - INDENT;[m
+ - DEDENT;[m
+ - parser;[m
+ - AST;[m
+ - interpreter;[m
+[31m-- runtime;[m
+ - WARN;[m
+[31m-- `except`;[m
+[31m-- `when`;[m
+ - networking;[m
+ - concurrency.[m
+ [m
+[31m-Do not opportunistically start the next lexer milestone.[m
+[32m+[m[32mDo not begin the next milestone.[m
+ [m
+ ---[m
+ [m
+ # Tests[m
+ [m
+[31m-Create/update tests under:[m
+[32m+[m[32mAdd focused tests under:[m
+ [m
+ ```text[m
+ tests/lexer/[m
+ ```[m
+ [m
+[31m-At minimum test:[m
+[32m+[m[32mAt minimum cover:[m
+[32m+[m
+[32m+[m[32m## Comment with newline[m
+ [m
+[31m-## Empty source[m
+[32m+[m[32mSource:[m
+ [m
+ ```text[m
+[31m-""[m
+[32m+[m[32m"-- hello\n"[m
+ ```[m
+ [m
+ Expected:[m
+ [m
+ ```text[m
+[32m+[m[32mNEWLINE[m
+ EOF[m
+ ```[m
+ [m
+ ---[m
+ [m
+[31m-## One newline[m
+[32m+[m[32m## Comment without final newline[m
+[32m+[m
+[32m+[m[32mSource:[m
+ [m
+ ```text[m
+[31m-"\n"[m
+[32m+[m[32m"-- hello"[m
+ ```[m
+ [m
+ Expected:[m
+ [m
+ ```text[m
+[31m-NEWLINE[m
+ EOF[m
+ ```[m
+ [m
+ ---[m
+ [m
+[31m-## Multiple newlines[m
+[32m+[m[32m## Empty comment[m
+[32m+[m
+[32m+[m[32mSource:[m
+ [m
+ ```text[m
+[31m-"\n\n\n"[m
+[32m+[m[32m"--\n"[m
+ ```[m
+ [m
+ Expected:[m
+ [m
+ ```text[m
+ NEWLINE[m
+[31m-NEWLINE[m
+[31m-NEWLINE[m
+ EOF[m
+ ```[m
+ [m
+ ---[m
+ [m
+[31m-## Horizontal whitespace only[m
+[32m+[m[32m## Empty comment at EOF[m
+ [m
+[31m-Example:[m
+[32m+[m[32mSource:[m
+ [m
+ ```text[m
+[31m-"    \t   "[m
+[32m+[m[32m"--"[m
+ ```[m
+ [m
+ Expected:[m
+[36m@@ -349,12 +383,12 @@[m [mEOF[m
+ [m
+ ---[m
+ [m
+[31m-## Whitespace around newline[m
+[32m+[m[32m## Leading whitespace[m
+ [m
+[31m-Example:[m
+[32m+[m[32mSource:[m
+ [m
+ ```text[m
+[31m-"   \n    "[m
+[32m+[m[32m"    -- hello\n"[m
+ ```[m
+ [m
+ Expected:[m
+[36m@@ -364,81 +398,83 @@[m [mNEWLINE[m
+ EOF[m
+ ```[m
+ [m
+[32m+[m[32mVerify the NEWLINE position.[m
+[32m+[m
+ ---[m
+ [m
+[31m-## CRLF[m
+[32m+[m[32m## Multiple comments[m
+[32m+[m
+[32m+[m[32mSource:[m
+ [m
+ ```text[m
+[31m-"\r\n"[m
+[32m+[m[32m"-- first\n-- second\n"[m
+ ```[m
+ [m
+ Expected:[m
+ [m
+ ```text[m
+ NEWLINE[m
+[32m+[m[32mNEWLINE[m
+ EOF[m
+ ```[m
+ [m
+[31m-Exactly one NEWLINE must be emitted.[m
+[32m+[m[32mVerify positions.[m
+ [m
+ ---[m
+ [m
+[31m-## Position tracking[m
+[31m-[m
+[31m-Verify line and column values.[m
+[32m+[m[32m## Comment containing future syntax[m
+ [m
+[31m-At minimum prove that:[m
+[32m+[m[32mSource containing:[m
+ [m
+[31m-```text[m
+[31m-NEWLINE at first physical newline[m
+[32m+[m[32m```ars[m
+[32m+[m[32m-- func test() >= 20 ?? 1..100[m
+ ```[m
+ [m
+[31m-has the correct starting location and that EOF after a newline is located at:[m
+[32m+[m[32mmust not raise an error.[m
+[32m+[m
+[32m+[m[32mThe entire content is ignored.[m
+[32m+[m
+[32m+[m[32m---[m
+[32m+[m
+[32m+[m[32m## Embedded comment marker[m
+[32m+[m
+[32m+[m[32mSource:[m
+ [m
+ ```text[m
+[31m-line 2[m
+[31m-column 1[m
+[32m+[m[32m"-- first -- second\n"[m
+ ```[m
+ [m
+[31m-for:[m
+[32m+[m[32mmust still produce exactly:[m
+ [m
+ ```text[m
+[31m-"\n"[m
+[32m+[m[32mNEWLINE[m
+[32m+[m[32mEOF[m
+ ```[m
+ [m
+ ---[m
+ [m
+[31m-## Existing tests[m
+[31m-[m
+[31m-All existing token tests must continue to pass.[m
+[32m+[m[32m## CRLF comment[m
+ [m
+[31m-Run the entire test suite, not only the new lexer tests.[m
+[31m-[m
+[31m----[m
+[32m+[m[32mSource:[m
+ [m
+[31m-# Architectural constraints[m
+[32m+[m[32m```text[m
+[32m+[m[32m"-- comment\r\n"[m
+[32m+[m[32m```[m
+ [m
+[31m-The lexer must only perform lexical analysis.[m
+[32m+[m[32mmust produce exactly:[m
+ [m
+[31m-It must NOT:[m
+[32m+[m[32m```text[m
+[32m+[m[32mNEWLINE[m
+[32m+[m[32mEOF[m
+[32m+[m[32m```[m
+ [m
+[31m-- understand variable semantics;[m
+[31m-- build AST nodes;[m
+[31m-- evaluate expressions;[m
+[31m-- know about runtime scopes;[m
+[31m-- execute ARS code.[m
+[32m+[m[32m---[m
+ [m
+[31m-Maintain the pipeline:[m
+[32m+[m[32m## Regression tests[m
+ [m
+[31m-```text[m
+[31m-source[m
+[31m-  ↓[m
+[31m-Lexer[m
+[31m-  ↓[m
+[31m-Tokens[m
+[31m-```[m
+[32m+[m[32mRun the entire test suite.[m
+ [m
+[31m-Nothing beyond that belongs in this task.[m
+[32m+[m[32mAll existing token and lexer-foundation tests must continue to pass.[m
+ [m
+ ---[m
+ [m
+[36m@@ -446,16 +482,17 @@[m [mNothing beyond that belongs in this task.[m
+ [m
+ The task is complete when:[m
+ [m
+[31m-1. `ars/lexer.py` exists.[m
+[31m-2. Empty input emits exactly one EOF.[m
+[31m-3. LF newlines emit NEWLINE.[m
+[31m-4. CRLF emits one NEWLINE.[m
+[31m-5. Horizontal whitespace is skipped.[m
+[31m-6. Source positions are correct.[m
+[31m-7. Unknown non-supported input is not silently discarded.[m
+[31m-8. Existing tests still pass.[m
+[31m-9. New tests pass.[m
+[31m-10. No next-stage lexer features were implemented.[m
+[32m+[m[32m1. `--` comments are recognized.[m
+[32m+[m[32m2. Comment contents are ignored.[m
+[32m+[m[32m3. Comments do not emit tokens.[m
+[32m+[m[32m4. Newlines after comments still emit NEWLINE.[m
+[32m+[m[32m5. Comments at EOF work.[m
+[32m+[m[32m6. CRLF behavior remains correct.[m
+[32m+[m[32m7. Position tracking remains correct.[m
+[32m+[m[32m8. Unsupported non-comment characters still raise `LexerError`.[m
+[32m+[m[32m9. Existing tests pass.[m
+[32m+[m[32m10. New comment tests pass.[m
+[32m+[m[32m11. No later lexer functionality was implemented.[m
+ [m
+ ---[m
+ [m
+[36m@@ -469,15 +506,15 @@[m [mWhat was added.[m
+ [m
+ ## Files changed[m
+ [m
+[31m-Exact files.[m
+[32m+[m[32mExact files changed.[m
+ [m
+ ## Tests[m
+ [m
+[31m-Exact commands and results.[m
+[32m+[m[32mExact commands and result.[m
+ [m
+ ## Decisions[m
+ [m
+[31m-Only decisions already permitted by this task/specification.[m
+[32m+[m[32mOnly decisions authorized by the task/spec.[m
+ [m
+ ## Ambiguities[m
+ [m
+[36m@@ -485,6 +522,6 @@[m [mAny language-design ambiguity discovered.[m
+ [m
+ ## Next milestone[m
+ [m
+[31m-`Lexer: comments`[m
+[32m+[m[32m`Lexer: identifiers and keywords`[m
+ [m
+[31m-Do not implement that milestone.[m
+[32m+[m[32mDo not implement it.[m
