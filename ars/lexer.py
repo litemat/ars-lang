@@ -18,6 +18,19 @@ class LexerError(Exception):
         )
 
 
+class UnterminatedStringError(LexerError):
+    """An opening string quote was not closed on its physical source line."""
+
+    def __init__(self, line: int, column: int) -> None:
+        self.character = "'"
+        self.line = line
+        self.column = column
+        Exception.__init__(
+            self,
+            f"Unterminated single-quoted string at line {line}, column {column}",
+        )
+
+
 class Lexer:
     """Traverse ARS source and emit the token kinds implemented so far."""
 
@@ -28,7 +41,7 @@ class Lexer:
         self._column = 1
 
     def tokenize(self) -> list[Token]:
-        """Tokenize numbers, identifiers, comments, whitespace, and line endings."""
+        """Tokenize strings, literals, identifiers, comments, and line endings."""
 
         tokens: list[Token] = []
 
@@ -45,6 +58,8 @@ class Lexer:
                 tokens.append(self._consume_newline())
             elif character == "#":
                 tokens.append(self._consume_constant_identifier())
+            elif character == "'":
+                tokens.append(self._consume_single_quoted_string())
             elif self._is_identifier_start(character):
                 tokens.append(self._consume_identifier())
             elif self._is_decimal_digit(character):
@@ -133,6 +148,25 @@ class Lexer:
             self._advance()
 
         return self._source[start_index : self._index]
+
+    def _consume_single_quoted_string(self) -> Token:
+        line = self._line
+        column = self._column
+
+        self._advance()
+        content_start = self._index
+
+        while not self._at_end():
+            character = self._peek()
+            if character == "'":
+                value = self._source[content_start : self._index]
+                self._advance()
+                return Token(TokenType.STRING, value, line, column)
+            if character in ("\n", "\r"):
+                raise UnterminatedStringError(line, column)
+            self._advance()
+
+        raise UnterminatedStringError(line, column)
 
     def _consume_number(self) -> Token:
         start_index = self._index

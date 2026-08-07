@@ -1,29 +1,31 @@
-# TASK 007 — Lexer: duration and percentage literals
+# TASK 008 — Lexer: single-quoted string literals
 
 ## Goal
 
-Implement ARS duration and percentage literals.
+Implement basic ARS single-quoted string literals.
 
-This milestone implements ONLY lexical recognition of:
+This milestone implements ONLY strings delimited by:
 
 ```ars
-500ms
-3s
-5m
-24h
-
-80%
-92.5%
+'...'
 ```
 
-using the existing token types:
+Examples:
+
+```ars
+'hello'
+'ARS'
+'node1.example.com'
+''
+```
+
+Use the existing:
 
 ```text
-DURATION
-PERCENTAGE
+TokenType.STRING
 ```
 
-Do not implement runtime duration objects, percentage arithmetic, comparisons, parser semantics, operators, or resource thresholds.
+Do not implement double-quoted strings, escape sequences, f-strings, interpolation, multiline strings, parser semantics, or runtime string operations.
 
 ---
 
@@ -34,7 +36,7 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant literal/lexer sections of `docs/specs/ARS_0.0.1.md`
+- relevant string/literal/lexer sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
 - all existing lexer tests
@@ -45,7 +47,9 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Do not implement later-version runtime/resource behavior.
+Later specifications may be consulted only for architectural awareness.
+
+Do not implement later-version features.
 
 ---
 
@@ -54,529 +58,410 @@ Do not implement later-version runtime/resource behavior.
 The lexer currently supports:
 
 - source traversal;
-- 1-based positions;
-- whitespace;
+- 1-based source positions;
+- horizontal whitespace;
 - LF / CRLF;
 - NEWLINE;
 - EOF;
 - `--` comments;
 - identifiers;
 - keywords;
-- booleans/null;
-- `#constant` identifiers;
-- integer literals;
-- decimal numeric literals;
-- numeric/range compatibility.
+- true / false / null;
+- constant identifiers;
+- integers;
+- decimal numbers;
+- duration literals;
+- percentage literals.
 
 Preserve all existing behavior.
 
 ---
 
-# Duration syntax
+# Basic syntax
 
-The initial ARS duration suffixes are:
-
-```text
-ms
-s
-m
-h
-```
-
-Meaning conceptually:
+A single-quoted string begins with:
 
 ```text
-ms = milliseconds
-s  = seconds
-m  = minutes
-h  = hours
+'
 ```
 
-Examples:
-
-```ars
-500ms
-250ms
-1s
-3s
-5m
-24h
-```
-
-Each complete duration literal emits ONE:
+and ends at the next valid closing:
 
 ```text
-TokenType.DURATION
+'
 ```
-
-token.
-
----
-
-# Duration token value
-
-For this lexer milestone, preserve the exact literal spelling as the token value.
 
 Example:
 
 ```ars
-500ms
+'hello'
+```
+
+must produce exactly one:
+
+```text
+STRING("hello")
+```
+
+token followed by EOF.
+
+---
+
+# Token value
+
+Quotes are syntax and must NOT be part of the token value.
+
+Example:
+
+```ars
+'hello'
 ```
 
 must produce conceptually:
 
 ```python
 Token(
-    TokenType.DURATION,
-    "500ms",
+    TokenType.STRING,
+    "hello",
     line=1,
     column=1,
 )
 ```
 
-Do NOT yet convert it to:
+NOT:
 
-```text
-Duration(...)
-500
-timedelta(...)
+```python
+Token(
+    TokenType.STRING,
+    "'hello'",
+    ...
+)
 ```
-
-Runtime representation belongs to a later milestone.
 
 ---
 
-# Decimal durations
+# Empty strings
 
-Durations may use the same decimal numeric syntax already supported by NUMBER.
-
-Examples:
+An empty string is valid:
 
 ```ars
-0.5s
-1.5m
-250.5ms
+''
 ```
 
-If the current ARS 0.0.1 specification does not explicitly forbid fractional durations, accept them lexically.
+Expected token:
 
-They must produce one DURATION token preserving source spelling.
+```text
+STRING("")
+EOF
+```
+
+---
+
+# Source position
+
+The STRING token starts at the opening quote.
+
+Example:
+
+```text
+"   'hello'"
+```
+
+must produce STRING at:
+
+```text
+line 1
+column 4
+```
+
+The lexer must continue tracking the closing quote correctly so EOF position remains accurate.
+
+---
+
+# Ordinary contents
+
+For this milestone, strings may contain ordinary characters that are not:
+
+- the closing single quote;
+- a physical newline;
+- escape syntax requiring interpretation.
+
+Examples that must work:
+
+```ars
+'hello world'
+'api.example.com'
+'/var/log/nginx/access.log'
+'status = healthy'
+'123'
+'500ms'
+'80%'
+'func return if'
+'-- this is text'
+'#timeout'
+```
+
+These contents must NOT be recursively tokenized.
+
+For example:
+
+```ars
+'500ms'
+```
+
+is:
+
+```text
+STRING("500ms")
+```
+
+NOT:
+
+```text
+DURATION("500ms")
+```
+
+Likewise:
+
+```ars
+'-- comment'
+```
+
+is STRING content, not a comment.
+
+---
+
+# Comment interaction
+
+Comment markers inside strings have no lexical meaning.
+
+Source:
+
+```ars
+'-- not a comment'
+```
+
+must produce:
+
+```text
+STRING("-- not a comment")
+EOF
+```
+
+Source:
+
+```ars
+'hello' -- real comment
+```
+
+with a trailing newline must produce:
+
+```text
+STRING("hello")
+NEWLINE
+EOF
+```
+
+The comment begins only after the string is closed.
+
+---
+
+# Keyword interaction
+
+String contents must not be classified as keywords.
 
 Example:
 
 ```ars
-0.5s
+'func'
+'true'
+'null'
 ```
 
-→
+must each emit STRING.
+
+Do not emit:
 
 ```text
-DURATION("0.5s")
+FUNC
+TRUE
+NULL
 ```
 
-Do not introduce new decimal rules.
-
-Reuse the numeric scanning rules already established.
+for content inside a string.
 
 ---
 
-# Duration matching priority
+# Numeric/literal interaction
 
-Duration detection must happen as part of numeric-literal recognition.
+String contents must not invoke other literal scanners.
+
+Examples:
+
+```ars
+'443'
+'3.14'
+'500ms'
+'92.5%'
+```
+
+must all emit STRING.
+
+---
+
+# Physical newlines
+
+Single-quoted strings are NOT multiline strings in this milestone.
+
+Example source conceptually containing:
+
+```text
+'hello
+world'
+```
+
+must fail lexically.
+
+Do not allow the normal newline scanner to silently turn that into a multiline STRING.
+
+Do not consume beyond the physical newline while searching for the closing quote.
+
+---
+
+# Unterminated strings
+
+An opening quote without a closing quote is invalid.
+
+Example:
+
+```text
+'hello
+```
+
+at EOF must produce a lexer-level error.
+
+Do not silently emit:
+
+```text
+STRING("hello")
+```
+
+Do not silently consume EOF as a closing delimiter.
+
+Prefer a clear lexer-specific diagnostic.
+
+It is acceptable either to:
+
+- extend the existing `LexerError`; or
+- introduce a small specialized lexer exception such as `UnterminatedStringError`.
+
+Do not create a large diagnostic framework in this milestone.
+
+The error must retain useful source position information.
+
+Prefer pointing to the opening quote.
+
+---
+
+# Unterminated string before newline
+
+Example physical source:
+
+```text
+'hello\n
+```
+
+must fail as an unterminated single-quoted string before normal NEWLINE tokenization proceeds.
+
+Do not continue scanning subsequent lines for a closing quote.
+
+---
+
+# Escapes are out of scope
+
+Do NOT implement escape sequences yet.
+
+Examples whose semantics are NOT part of this milestone:
+
+```text
+'it\'s'
+'line\nbreak'
+'\\server'
+'\t'
+'\x41'
+'\u0041'
+```
+
+If the current ARS 0.0.1 specification defines escape syntax, acknowledge that it belongs to a later dedicated milestone.
+
+Do not partially implement escapes.
+
+If backslash handling must be explicitly defined to prevent accidental incorrect behavior, use the smallest temporary lexical behavior consistent with the current architecture and report the decision.
+
+Do not silently claim escape support.
+
+---
+
+# Quote inside string
+
+Because escape sequences are not implemented yet, an unescaped single quote terminates the string.
 
 Conceptually:
 
 ```text
-numeric component
-      ↓
-check immediate suffix
-      ↓
-ms / s / m / h
-      ↓
-DURATION
+'abc'def
 ```
+
+means the string closes after:
+
+```text
+abc
+```
+
+What follows is lexed normally.
+
+Do not attempt to infer user intent.
+
+---
+
+# Adjacent strings
+
+Two adjacent strings are two tokens.
 
 Example:
 
-```ars
-500ms
-```
-
-must NOT become:
-
 ```text
-NUMBER(500)
-IDENT("ms")
-```
-
-It must be:
-
-```text
-DURATION("500ms")
-```
-
----
-
-# Longest duration suffix
-
-`ms` must be checked before `m` or `s`.
-
-For:
-
-```ars
-500ms
-```
-
-the suffix is:
-
-```text
-ms
-```
-
-not:
-
-```text
-m
-```
-
-followed by:
-
-```text
-s
-```
-
-Use longest-match behavior.
-
----
-
-# Duration token boundaries
-
-A duration suffix must end at a lexical boundary.
-
-Valid:
-
-```text
-500ms
-500ms
-500ms\n
-500ms--comment
-```
-
-Do not partially recognize a duration inside a longer identifier-shaped suffix.
-
-For example:
-
-```text
-500msx
-```
-
-must NOT become:
-
-```text
-DURATION("500ms")
-IDENT("x")
-```
-
-simply because `ms` is a valid prefix.
-
-Likewise:
-
-```text
-10seconds
-```
-
-must not be interpreted as `10s` followed by `econds`.
-
-If the existing lexer naturally tokenizes these as NUMBER followed by IDENT, that is acceptable for this milestone unless the specification explicitly requires a lexical error.
-
-Do not invent a new semantic validation layer.
-
-The important requirement is that a DURATION token is emitted only when the suffix itself terminates cleanly.
-
----
-
-# Percentage syntax
-
-Percentages are numeric components immediately followed by:
-
-```text
-%
-```
-
-Examples:
-
-```ars
-0%
-1%
-80%
-100%
-92.5%
-0.5%
-```
-
-Each complete percentage literal emits ONE:
-
-```text
-TokenType.PERCENTAGE
-```
-
-token.
-
----
-
-# Percentage token value
-
-Preserve exact source spelling.
-
-Example:
-
-```ars
-92.5%
-```
-
-must produce:
-
-```python
-Token(
-    TokenType.PERCENTAGE,
-    "92.5%",
-    line=1,
-    column=1,
-)
-```
-
-Do NOT convert it to:
-
-```text
-0.925
-92.5
-Percentage(...)
-```
-
-yet.
-
-Percentage semantics belong to the runtime/parser stages.
-
----
-
-# Numeric rules are reused
-
-The numeric part of durations and percentages follows the NUMBER rules already implemented.
-
-Therefore valid forms include:
-
-```text
-500ms
-0.5s
-80%
-92.5%
-```
-
-but forms currently invalid as numbers remain invalid.
-
-Do NOT newly support:
-
-```text
-.5s
-1.s
-.5%
-1.%
-```
-
-If `.5` is unsupported as NUMBER, it remains unsupported here.
-
----
-
-# Negative durations and percentages
-
-Negative sign is not part of the literal.
-
-Do NOT lex:
-
-```text
--5s
--10%
-```
-
-as single duration/percentage tokens.
-
-Unary minus remains parser territory.
-
-Current lexer may still fail on `-`.
-
-That is correct.
-
----
-
-# Unknown duration units
-
-Do NOT add units that are not defined for the current milestone.
-
-Do not silently support:
-
-```text
-us
-ns
-d
-w
-mo
-y
-sec
-min
-hour
-```
-
-unless the current ARS 0.0.1 specification explicitly defines them.
-
-Current required suffixes:
-
-```text
-ms
-s
-m
-h
-```
-
----
-
-# Number versus duration
-
-These must remain distinct:
-
-```ars
-500
-500ms
+'a' 'b'
 ```
 
 Expected:
 
 ```text
-NUMBER(500)
-DURATION("500ms")
+STRING("a")
+STRING("b")
 EOF
 ```
 
----
+Do not concatenate adjacent strings lexically.
 
-# Number versus percentage
-
-These must remain distinct:
-
-```ars
-80
-80%
-```
-
-Expected:
-
-```text
-NUMBER(80)
-PERCENTAGE("80%")
-EOF
-```
+String concatenation, if it exists, belongs to parser/runtime semantics.
 
 ---
 
-# Duration versus identifier
-
-Existing identifiers must remain unaffected.
-
-Example:
-
-```ars
-ms
-timeout
-server5
-```
-
-remain ordinary identifiers.
-
-A duration exists only when a valid numeric component is directly followed by a supported unit.
-
----
-
-# Whitespace is not allowed inside literals
-
-These are NOT single duration literals:
-
-```text
-500 ms
-3 s
-```
-
-They may tokenize as:
-
-```text
-NUMBER
-IDENT
-```
-
-because whitespace separates tokens.
-
-Likewise:
-
-```text
-80 %
-```
-
-must not become one PERCENTAGE token.
-
-`%` tokenization itself is not part of this milestone.
-
----
-
-# Comments interaction
-
-Existing comment handling must remain intact.
-
-Example:
-
-```text
-"500ms--timeout\n"
-```
-
-Expected:
-
-```text
-DURATION("500ms")
-NEWLINE
-EOF
-```
-
-Example:
-
-```text
-"92.5% -- disk usage\n"
-```
-
-Expected:
-
-```text
-PERCENTAGE("92.5%")
-NEWLINE
-EOF
-```
-
----
-
-# Newline interaction
+# Strings across newlines
 
 Source:
 
 ```text
-"500ms\n3s\n80%\n92.5%"
+'a'\n'b'
 ```
 
 must produce:
 
 ```text
-DURATION("500ms")
+STRING("a")
 NEWLINE
-DURATION("3s")
-NEWLINE
-PERCENTAGE("80%")
-NEWLINE
-PERCENTAGE("92.5%")
+STRING("b")
 EOF
 ```
 
@@ -584,120 +469,118 @@ with correct positions.
 
 ---
 
-# Position tracking
+# CRLF
 
-Token position points to the first digit.
+A completed string followed by CRLF must preserve current newline normalization.
 
-Example:
-
-```text
-"   500ms"
-```
-
-must emit DURATION at:
+Source:
 
 ```text
-line 1
-column 4
+'a'\r\n'b'
 ```
 
-Example:
+Expected:
 
 ```text
-"\n  92.5%"
+STRING("a")
+NEWLINE
+STRING("b")
+EOF
 ```
 
-must emit PERCENTAGE at:
-
-```text
-line 2
-column 3
-```
-
-EOF positions must remain correct.
-
----
-
-# Range compatibility
-
-Do not regress the existing rule for:
-
-```ars
-1..1000
-```
-
-The numeric scanner must still stop before `..`.
-
-Duration/percentage support must not accidentally alter decimal/range handling.
-
-Do NOT implement RANGE in this task.
+Exactly one NEWLINE for CRLF.
 
 ---
 
 # Recommended implementation shape
 
-Prefer extending the existing numeric scanner rather than building a completely separate competing numeric parser.
+A small helper such as:
 
-A reasonable conceptual flow is:
-
-```text
-consume numeric component
-        ↓
-remember source lexeme
-        ↓
-if valid duration suffix follows:
-    consume suffix
-    return DURATION
-        ↓
-if '%' follows:
-    consume %
-    return PERCENTAGE
-        ↓
-otherwise:
-    return NUMBER
+```python
+def _consume_single_quoted_string(self) -> Token:
+    ...
 ```
 
-Keep the lexer cursor-based.
+is appropriate.
 
-Reuse existing numeric rules.
+Conceptually:
 
-Avoid regex-based duplicate scanners if they would create two definitions of numeric syntax.
+```text
+remember opening position
+consume opening quote
+
+while not EOF:
+    if current is closing quote:
+        consume closing quote
+        return STRING
+
+    if current is physical newline:
+        raise unterminated-string error
+
+    consume ordinary character
+
+EOF before closing quote:
+    raise unterminated-string error
+```
+
+Prefer using an exact source slice or a simple character accumulator.
+
+Keep the existing cursor-based lexer architecture.
 
 ---
 
-# Exact-source preservation
+# Scanner priority
 
-For DURATION and PERCENTAGE values, construct the token value from the exact consumed source slice where practical.
-
-This ensures:
+When the current character is:
 
 ```text
+'
+```
+
+the lexer must enter string scanning immediately.
+
+Once inside the string scanner, contents such as:
+
+```text
+--
+#
 500ms
-0.5s
-92.5%
+%
+func
+true
 ```
 
-retain their lexical representation.
+must be treated as string content rather than invoking their normal scanners.
 
-Do not reconstruct them from converted float values because that may alter spelling.
+---
 
-For example:
+# Exact string contents
+
+Preserve content exactly for supported ordinary characters.
+
+Example:
+
+```ars
+'hello   world'
+```
+
+must retain:
 
 ```text
-1.0s
+"hello   world"
 ```
 
-must remain:
+including repeated spaces.
 
-```text
-"1.0s"
+Example:
+
+```ars
+'  hello  '
 ```
 
-not:
+must retain leading/trailing spaces inside the quotes.
 
-```text
-"1s"
-```
+Do not trim string values.
 
 ---
 
@@ -705,26 +588,22 @@ not:
 
 Do NOT implement:
 
-- Duration runtime class;
-- Percentage runtime class;
-- duration arithmetic;
-- percentage arithmetic;
-- conversions;
-- comparison semantics;
-- threshold semantics;
-- days/weeks/months;
-- scientific notation;
-- numeric separators;
-- negative literals;
-- arithmetic operators;
-- `%` modulo operator;
-- general punctuation;
-- RANGE;
-- DOT;
-- strings;
+- double-quoted strings;
+- escape sequences;
+- backslash decoding;
 - f-strings;
-- lists;
-- dictionaries;
+- interpolation;
+- `${...}`;
+- `{...}` interpolation;
+- multiline strings;
+- triple quotes;
+- raw strings;
+- string concatenation;
+- string operators;
+- string methods;
+- parser string expressions;
+- runtime strings beyond token values;
+- punctuation unrelated to current lexing;
 - INDENT;
 - DEDENT;
 - parser;
@@ -732,6 +611,7 @@ Do NOT implement:
 - validator;
 - interpreter;
 - runtime;
+- WARN;
 - networking;
 - concurrency.
 
@@ -750,361 +630,305 @@ tests/lexer/
 Prefer:
 
 ```text
-tests/lexer/test_duration_percentage_literals.py
+tests/lexer/test_single_quoted_strings.py
 ```
-
-or equivalent.
 
 At minimum cover the following.
 
 ---
 
-## Milliseconds
+## Basic string
 
 Source:
 
 ```text
-"500ms"
+"'hello'"
 ```
 
 Expected:
 
 ```text
-DURATION("500ms")
+STRING("hello")
 EOF
 ```
 
 ---
 
-## Seconds
+## Empty string
 
 Source:
 
 ```text
-"3s"
+"''"
 ```
 
 Expected:
 
 ```text
-DURATION("3s")
+STRING("")
 EOF
 ```
 
 ---
 
-## Minutes
+## Spaces in string
 
 Source:
 
 ```text
-"5m"
+"'hello world'"
 ```
 
 Expected:
 
 ```text
-DURATION("5m")
+STRING("hello world")
 EOF
 ```
 
 ---
 
-## Hours
+## Preserve internal whitespace
 
 Source:
 
 ```text
-"24h"
+"'  hello   world  '"
+```
+
+must retain exact internal string contents.
+
+---
+
+## Position tracking
+
+Source:
+
+```text
+"   'hello'"
+```
+
+STRING must begin at:
+
+```text
+line 1
+column 4
+```
+
+Verify EOF position.
+
+---
+
+## Multiple strings
+
+Source:
+
+```text
+"'one' 'two' 'three'"
 ```
 
 Expected:
 
 ```text
-DURATION("24h")
+STRING("one")
+STRING("two")
+STRING("three")
 EOF
 ```
 
+Verify positions.
+
 ---
 
-## Longest suffix
+## Strings and newline
 
 Source:
 
 ```text
-"500ms"
-```
-
-must produce exactly one DURATION.
-
-It must not split the suffix.
-
----
-
-## Fractional duration
-
-Source:
-
-```text
-"0.5s"
+"'one'\n'two'"
 ```
 
 Expected:
 
 ```text
-DURATION("0.5s")
-EOF
-```
-
-provided current specification does not forbid fractional durations.
-
----
-
-## Integer percentage
-
-Source:
-
-```text
-"80%"
-```
-
-Expected:
-
-```text
-PERCENTAGE("80%")
-EOF
-```
-
----
-
-## Decimal percentage
-
-Source:
-
-```text
-"92.5%"
-```
-
-Expected:
-
-```text
-PERCENTAGE("92.5%")
-EOF
-```
-
----
-
-## Exact spelling
-
-Verify:
-
-```text
-"1.0s"
-```
-
-keeps token value:
-
-```text
-"1.0s"
-```
-
-and:
-
-```text
-"80.0%"
-```
-
-keeps:
-
-```text
-"80.0%"
-```
-
----
-
-## Mixed literals
-
-Source:
-
-```text
-"500 500ms 80 80%"
-```
-
-Expected:
-
-```text
-NUMBER(500)
-DURATION("500ms")
-NUMBER(80)
-PERCENTAGE("80%")
-EOF
-```
-
-Verify token positions.
-
----
-
-## Multiple duration units
-
-Source:
-
-```text
-"500ms 3s 5m 24h"
-```
-
-must emit four DURATION tokens.
-
----
-
-## Comment interaction
-
-Source:
-
-```text
-"500ms--comment\n92.5% -- disk\n"
-```
-
-Expected:
-
-```text
-DURATION
+STRING("one")
 NEWLINE
-PERCENTAGE
+STRING("two")
+EOF
+```
+
+Verify all positions.
+
+---
+
+## CRLF
+
+Source:
+
+```text
+"'one'\r\n'two'"
+```
+
+Expected exactly one NEWLINE between the two STRING tokens.
+
+---
+
+## Comment-looking content
+
+Source:
+
+```text
+"'-- not a comment'"
+```
+
+Expected:
+
+```text
+STRING("-- not a comment")
+EOF
+```
+
+---
+
+## Real comment after string
+
+Source:
+
+```text
+"'hello' -- comment\n"
+```
+
+Expected:
+
+```text
+STRING("hello")
 NEWLINE
 EOF
 ```
 
 ---
 
-## Newlines and positions
-
-Source:
-
-```text
-"500ms\n  92.5%"
-```
-
-Verify:
-
-```text
-DURATION at line 1 column 1
-NEWLINE at line 1 column 6
-PERCENTAGE at line 2 column 3
-```
-
-and correct EOF.
-
----
-
-## Unsupported leading-dot duration
-
-Source:
-
-```text
-".5s"
-```
-
-must not become DURATION.
-
----
-
-## Unsupported trailing-dot duration
-
-Source:
-
-```text
-"1.s"
-```
-
-must not become DURATION.
-
----
-
-## Unsupported leading-dot percentage
-
-Source:
-
-```text
-".5%"
-```
-
-must not become PERCENTAGE.
-
----
-
-## Unknown unit does not partially match
-
-Source:
-
-```text
-"500msx"
-```
-
-must not produce:
-
-```text
-DURATION("500ms")
-```
-
-followed by IDENT("x").
-
-Likewise:
-
-```text
-"10seconds"
-```
-
-must not produce DURATION("10s").
-
-Follow existing tokenization/error behavior without adding semantic validation beyond this requirement.
-
----
-
-## Existing identifiers remain identifiers
+## Keyword-looking content
 
 Sources:
 
 ```text
-"ms"
-"s"
-"timeout"
+"'func'"
+"'true'"
+"'null'"
 ```
 
-remain identifiers where applicable.
-
-Do not globally reserve duration suffixes as keywords.
+must each produce STRING.
 
 ---
 
-## Range regression
+## Numeric-looking content
+
+Sources:
+
+```text
+"'443'"
+"'3.14'"
+"'500ms'"
+"'92.5%'"
+```
+
+must each produce STRING.
+
+---
+
+## Constant-looking content
 
 Source:
 
 ```text
-"1..1000"
+"'#timeout'"
 ```
 
-must still stop numeric scanning at the first dot.
+must produce:
 
-RANGE remains unimplemented.
+```text
+STRING("#timeout")
+EOF
+```
 
-Existing range-compatibility test must continue passing.
+---
+
+## Path-like content
+
+Source:
+
+```text
+"'/var/log/nginx/access.log'"
+```
+
+must preserve the path exactly.
+
+---
+
+## Unterminated at EOF
+
+Source:
+
+```text
+"'hello"
+```
+
+must raise a lexer-level unterminated-string error.
+
+Verify useful source location information.
+
+---
+
+## Unterminated before LF
+
+Source containing:
+
+```text
+'hello\n
+```
+
+must fail before accepting the newline as part of the string.
+
+---
+
+## Unterminated before CRLF
+
+Equivalent CRLF form must also fail correctly.
+
+---
+
+## Existing literal regression
+
+Ensure existing:
+
+```text
+500ms
+92.5%
+443
+true
+#timeout
+```
+
+outside strings continue to produce their existing token types.
 
 ---
 
 ## Regression
 
-Run the complete test suite.
+Run the entire test suite.
 
 All previous tests for:
 
-- tokens;
+- token model;
 - lexer foundation;
 - comments;
 - identifiers;
 - keywords;
-- constants;
+- constant identifiers;
 - numbers;
+- durations;
+- percentages;
 
 must continue to pass.
 
@@ -1114,19 +938,21 @@ must continue to pass.
 
 The task is complete when:
 
-1. `ms`, `s`, `m`, `h` duration literals work.
-2. DURATION is one token.
-3. `%` percentage literals work.
-4. PERCENTAGE is one token.
-5. Decimal numeric rules are reused.
-6. Exact duration/percentage source spelling is retained.
-7. Longest suffix matching handles `ms`.
-8. Unknown longer suffixes are not partially recognized as durations.
-9. Comments/newlines/positions remain correct.
-10. Range compatibility remains intact.
-11. No runtime semantics were implemented.
-12. Entire test suite passes.
-13. No next milestone was implemented.
+1. Basic `'...'` strings work.
+2. Empty strings work.
+3. Quotes are excluded from token values.
+4. Internal whitespace is preserved.
+5. Contents are not recursively tokenized.
+6. `--` inside strings is not a comment.
+7. Numeric/duration/percentage-looking contents remain STRING.
+8. Physical newlines cannot occur inside these strings.
+9. Unterminated strings produce lexer-level errors.
+10. Positions remain correct.
+11. CRLF behavior remains correct.
+12. No escape semantics were implemented.
+13. No double-quoted or f-string syntax was implemented.
+14. Full test suite passes.
+15. No next milestone was implemented.
 
 ---
 
@@ -1156,6 +982,6 @@ Any specification ambiguity discovered.
 
 ## Next milestone
 
-`Lexer: string literals`
+`Lexer: double-quoted string literals`
 
 Do not implement it.
