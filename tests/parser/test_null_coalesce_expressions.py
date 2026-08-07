@@ -10,6 +10,7 @@ from ars.ast import (
     NullCoalesceExpression,
     NullLiteral,
     NumberLiteral,
+    RangeExpression,
     UnaryExpression,
     UnaryOperator,
 )
@@ -301,21 +302,30 @@ def test_null_coalesce_has_no_prefix_role_and_is_not_consumed_on_error() -> None
     assert parser.current() is operator
 
 
-def test_range_on_fallback_side_remains_current() -> None:
-    parser = parser_for("a ?? 1..10")
-
-    assert parser.parse_expression() == coalesce(
+def test_range_on_fallback_side_binds_inside_null_coalesce() -> None:
+    assert parse_complete("a ?? 1..10") == coalesce(
         identifier("a", 1),
-        number(1, 6),
+        RangeExpression(
+            line=1,
+            column=6,
+            start=number(1, 6),
+            end=number(10, 9),
+            step=None,
+        ),
     )
-    assert parser.current().type is TokenType.RANGE
 
 
-def test_range_before_coalesce_prevents_reaching_coalesce() -> None:
-    parser = parser_for("1..10 ?? fallback")
-
-    assert parser.parse_expression() == number(1, 1)
-    assert parser.current().type is TokenType.RANGE
+def test_range_before_coalesce_becomes_left_operand() -> None:
+    assert parse_complete("1..10 ?? fallback") == coalesce(
+        RangeExpression(
+            line=1,
+            column=1,
+            start=number(1, 1),
+            end=number(10, 4),
+            step=None,
+        ),
+        identifier("fallback", 10),
+    )
 
 
 @pytest.mark.parametrize(

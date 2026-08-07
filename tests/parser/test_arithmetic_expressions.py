@@ -8,6 +8,7 @@ from ars.ast import (
     Identifier,
     NumberLiteral,
     PercentageLiteral,
+    RangeExpression,
     StringLiteral,
     UnaryExpression,
     UnaryOperator,
@@ -342,7 +343,6 @@ def test_invalid_arithmetic_rhs_reports_parser_error(
 @pytest.mark.parametrize(
     ("source", "remaining_type"),
     [
-        ("1 + 2..10", TokenType.RANGE),
         ("foo + bar()", TokenType.LPAREN),
         ("foo + response.data", TokenType.DOT),
     ],
@@ -357,6 +357,15 @@ def test_unsupported_infix_and_postfix_tokens_remain_current(
     assert isinstance(expression, BinaryExpression)
     assert expression.operator is BinaryOperator.ADD
     assert parser.current().type is remaining_type
+
+
+def test_arithmetic_expression_composes_as_range_start() -> None:
+    expression = parse_complete("1 + 2..10")
+
+    assert isinstance(expression, RangeExpression)
+    assert isinstance(expression.start, BinaryExpression)
+    assert expression.start.operator is BinaryOperator.ADD
+    assert expression.end == number(10, 8)
 
 
 def test_adjacent_minus_characters_remain_a_comment_opener() -> None:

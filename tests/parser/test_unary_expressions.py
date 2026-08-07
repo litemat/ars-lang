@@ -4,6 +4,7 @@ from ars.ast import (
     BooleanLiteral,
     Identifier,
     NumberLiteral,
+    RangeExpression,
     StringLiteral,
     UnaryExpression,
     UnaryOperator,
@@ -287,16 +288,6 @@ def test_other_arithmetic_operators_are_not_prefix_operators(
     ("source", "expected", "remaining_type"),
     [
         (
-            "-1..10",
-            UnaryExpression(
-                line=1,
-                column=1,
-                operator=UnaryOperator.MINUS,
-                operand=NumberLiteral(line=1, column=2, value=1),
-            ),
-            TokenType.RANGE,
-        ),
-        (
             "-notify()",
             UnaryExpression(
                 line=1,
@@ -327,6 +318,24 @@ def test_future_infix_and_postfix_syntax_remains_unconsumed(
 
     assert parser.parse_expression() == expected
     assert parser.current().type is remaining_type
+
+
+def test_unary_expression_composes_as_range_start() -> None:
+    parser = parser_for("-1..10")
+
+    assert parser.parse_expression() == RangeExpression(
+        line=1,
+        column=1,
+        start=UnaryExpression(
+            line=1,
+            column=1,
+            operator=UnaryOperator.MINUS,
+            operand=NumberLiteral(line=1, column=2, value=1),
+        ),
+        end=NumberLiteral(line=1, column=5, value=10),
+        step=None,
+    )
+    assert parser.is_at_end() is True
 
 
 def test_double_minus_without_separation_remains_a_comment() -> None:

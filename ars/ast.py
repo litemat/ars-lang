@@ -76,6 +76,15 @@ class NullCoalesceExpression(Expression):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class RangeExpression(Expression):
+    """An ARS inclusive range expression with an optional source step."""
+
+    start: Expression
+    end: Expression
+    step: Expression | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Program(Node):
     """Root AST node containing top-level statements in source order."""
 

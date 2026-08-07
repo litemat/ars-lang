@@ -13,6 +13,7 @@ from ars.ast import (
     NullLiteral,
     NumberLiteral,
     PercentageLiteral,
+    RangeExpression,
     StringLiteral,
     UnaryExpression,
     UnaryOperator,
@@ -21,6 +22,7 @@ from ars.tokens import Token, TokenType
 
 
 _PREFIX_BINDING_POWER = 100
+_RANGE_BINDING_POWER = 7
 _NULL_COALESCE_BINDING_POWER = 0
 _UNARY_OPERATORS = {
     TokenType.PLUS: UnaryOperator.PLUS,
@@ -192,6 +194,31 @@ class Parser:
         left = self._parse_prefix()
 
         while True:
+            if self.check(TokenType.RANGE):
+                if _RANGE_BINDING_POWER < min_binding_power:
+                    break
+
+                self.advance()
+                end = self.parse_expression(_RANGE_BINDING_POWER + 1)
+                step = None
+                if self.match(TokenType.BY):
+                    step = self.parse_expression(_RANGE_BINDING_POWER + 1)
+
+                left = RangeExpression(
+                    line=left.line,
+                    column=left.column,
+                    start=left,
+                    end=end,
+                    step=step,
+                )
+                if self.check(TokenType.RANGE):
+                    raise ParserError(
+                        self.current(),
+                        "non-chained range",
+                        "Chained range expressions are not supported",
+                    )
+                continue
+
             if self.check(TokenType.NULL_COALESCE):
                 if _NULL_COALESCE_BINDING_POWER < min_binding_power:
                     break

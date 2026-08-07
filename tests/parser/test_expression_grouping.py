@@ -8,6 +8,7 @@ from ars.ast import (
     NullLiteral,
     NumberLiteral,
     PercentageLiteral,
+    RangeExpression,
     StringLiteral,
 )
 from ars.lexer import Lexer
@@ -172,11 +173,6 @@ def test_unexpected_closing_parenthesis_is_not_an_expression() -> None:
     ("source", "expected", "remaining_type"),
     [
         (
-            "1..10",
-            NumberLiteral(line=1, column=1, value=1),
-            TokenType.RANGE,
-        ),
-        (
             'print("x")',
             Identifier(line=1, column=1, name="print"),
             TokenType.LPAREN,
@@ -197,20 +193,14 @@ def test_future_infix_and_postfix_syntax_remains_unconsumed(
     assert parser.current().type is remaining_type
 
 
-@pytest.mark.parametrize(
-    ("source", "actual"),
-    [
-        ("(1..10)", TokenType.RANGE),
-    ],
-)
-def test_future_infix_syntax_inside_group_is_rejected_at_operator(
-    source: str, actual: TokenType
-) -> None:
-    parser = parser_for(source)
+def test_grouped_range_returns_range_without_grouping_node() -> None:
+    parser = parser_for("(1..10)")
 
-    with pytest.raises(ParserError) as error:
-        parser.parse_expression()
-
-    assert error.value.expected is TokenType.RPAREN
-    assert error.value.actual is actual
-    assert parser.current().type is actual
+    assert parser.parse_expression() == RangeExpression(
+        line=1,
+        column=2,
+        start=NumberLiteral(line=1, column=2, value=1),
+        end=NumberLiteral(line=1, column=5, value=10),
+        step=None,
+    )
+    assert parser.is_at_end() is True

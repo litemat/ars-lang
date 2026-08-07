@@ -9,6 +9,7 @@ from ars.ast import (
     NullLiteral,
     NumberLiteral,
     PercentageLiteral,
+    RangeExpression,
     StringLiteral,
     UnaryExpression,
     UnaryOperator,
@@ -461,22 +462,14 @@ def test_invalid_prefix_on_comparison_rhs_reports_parser_error() -> None:
     assert parser.current().type is TokenType.STAR
 
 
-@pytest.mark.parametrize(
-    ("source", "remaining_type"),
-    [
-        ("a = 1..10", TokenType.RANGE),
-    ],
-)
-def test_future_infix_tokens_remain_current(
-    source: str, remaining_type: TokenType
-) -> None:
-    parser = parser_for(source)
-
-    expression = parser.parse_expression()
+def test_range_binds_tighter_on_equality_rhs() -> None:
+    expression = parse_complete("a = 1..10")
 
     assert isinstance(expression, BinaryExpression)
     assert expression.operator is BinaryOperator.EQUAL
-    assert parser.current().type is remaining_type
+    assert isinstance(expression.right, RangeExpression)
+    assert expression.right.start == number(1, 5)
+    assert expression.right.end == number(10, 8)
 
 
 @pytest.mark.parametrize(
