@@ -1,48 +1,47 @@
-# TASK 025 — Parser: assignment and expression statements
+# TASK 026 — Parser: constant declarations
 
 ## Goal
 
-Implement the first ARS statement grammar.
+Implement ARS constant declaration statements.
 
-This milestone adds:
-
-1. simple variable assignment statements:
+Syntax:
 
 ```ars
-name: expression
-```
-
-2. expression statements:
-
-```ars
-expression
+#name: expression
 ```
 
 Examples:
 
 ```ars
-value: 10
-result: value * 2
-timeout: config.timeout ?? 3s
-
-print("hello")
-target.ping()
+#limit: 10
+#timeout: 3s
+#host: "api.example.com"
+#enabled: true
+#ports: 1..100 by 2
+#fallback: config.timeout ?? 3s
 ```
 
-This task implements parsing of ONE statement at the current parser position.
+This milestone adds:
 
-It does NOT implement:
+- `ConstantDeclaration` AST node;
+- parser dispatch for `CONSTANT_IDENT`;
+- required COLON;
+- full expression RHS;
+- normal statement-boundary validation.
 
+Do NOT implement constant runtime semantics yet.
+
+Do NOT implement:
+
+- duplicate-constant checks;
+- constant reassignment checks;
+- scope lookup;
 - Program parsing;
-- automatic NEWLINE consumption;
-- blank-line handling;
-- INDENT/DEDENT blocks;
-- constant declarations;
-- `if`;
+- NEWLINE consumption;
+- blocks;
 - functions;
-- `return`;
-- loops;
-- interpreter execution.
+- `if`;
+- interpreter/runtime execution.
 
 ---
 
@@ -53,12 +52,13 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- statement/assignment sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
-- relevant parts of `docs/grammar/GRAMMAR.md`
+- constant/declaration/scope syntax sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- relevant current parts of `docs/grammar/GRAMMAR.md`
 - `ars/tokens.py`
 - `ars/ast.py`
 - `ars/parser.py`
-- all current AST/parser tests
+- current statement tests
+- current AST tests
 
 Current implementation target remains:
 
@@ -66,59 +66,58 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Do not implement ARS 0.0.2 / 0.0.3 features.
+Do not implement behavior from later language versions.
 
 ---
 
-# Existing parser status
+# Existing statement grammar
 
-Expression parsing is now available for:
+The parser currently supports:
 
 ```text
-primary
-grouping
-postfix call/member
-unary
-arithmetic
-range
-comparison
-logical
-null coalescing
+IDENT COLON expression
+    ↓
+AssignmentStatement
 ```
 
-Preserve all existing expression behavior.
+and:
 
-This task builds the first statement layer ABOVE expression parsing.
+```text
+expression
+    ↓
+ExpressionStatement
+```
+
+Examples:
+
+```ars
+value: 10
+print("hello")
+value = 10
+```
+
+Preserve all existing behavior.
 
 ---
 
-# New AST nodes
+# New AST node
 
 Add:
 
 ```text
-AssignmentStatement
-ExpressionStatement
+ConstantDeclaration
 ```
 
-Both derive from the existing:
+deriving from:
 
 ```text
 Statement
 ```
 
-base class.
-
-Do NOT make them Expressions.
-
----
-
-# AssignmentStatement
-
-Implement conceptually:
+Conceptual structure:
 
 ```python
-AssignmentStatement(
+ConstantDeclaration(
     line: int,
     column: int,
     name: str,
@@ -129,222 +128,151 @@ AssignmentStatement(
 Example:
 
 ```ars
-value: 10
+#timeout: 3s
 ```
 
 becomes:
 
 ```text
-AssignmentStatement
-├── name = "value"
-└── value = NumberLiteral(10)
+ConstantDeclaration
+├── name = "timeout"
+└── value = DurationLiteral("3s")
 ```
 
 ---
 
-# Assignment target representation
+# Constant name representation
 
-For this milestone an assignment target is a simple ARS identifier name.
+The lexer already produces:
 
-Store:
-
-```text
-name: str
+```python
+Token(
+    TokenType.CONSTANT_IDENT,
+    "timeout",
+    line=...,
+    column=...,
+)
 ```
 
-rather than treating the binding target as an evaluated Identifier expression.
-
-This distinguishes:
+for source:
 
 ```ars
-value: expression
+#timeout
 ```
 
-where `value` introduces/updates a binding,
-
-from:
-
-```ars
-value
-```
-
-where `value` is an Identifier expression lookup.
-
-Do NOT introduce:
+Therefore store:
 
 ```text
-LValue
-AssignmentTarget
-BindingPattern
+name = "timeout"
 ```
 
-yet.
+in ConstantDeclaration.
+
+Do NOT store:
+
+```text
+"#timeout"
+```
+
+unless the existing lexer contract unexpectedly includes `#` in the token value.
+
+Do not reconstruct the source spelling manually.
+
+Use the token's semantic value.
 
 ---
 
-# Assignment source position
+# Source position
 
-AssignmentStatement begins at the assigned identifier.
+ConstantDeclaration begins at the `#`.
 
-Example:
-
-```ars
-value: 10
-```
-
-if `value` starts at:
-
-```text
-line 1, column 1
-```
-
-the AssignmentStatement also starts there.
-
-Preserve exact case:
-
-```ars
-value: 1
-Value: 2
-VALUE: 3
-```
-
-remain distinct names.
-
-Do not normalize identifiers.
-
----
-
-# Assignment syntax
-
-Simple assignment syntax for TASK 025 is exactly:
-
-```text
-IDENT COLON expression
-```
-
-Examples:
-
-```ars
-value: 10
-name: "ars"
-enabled: true
-timeout: 3s
-usage: 92.5%
-result: a + b * 2
-selected: value ?? fallback
-ports: 1..10
-status: response.code
-```
-
-The right side may be any currently supported Expression.
-
----
-
-# IMPORTANT: `:` versus `=`
-
-ARS deliberately uses:
-
-```ars
-value: 10
-```
-
-for assignment/binding,
-
-and:
-
-```ars
-value = 10
-```
-
-for equality comparison.
+The lexer positions CONSTANT_IDENT at the start of the lexical construct.
 
 Therefore:
 
 ```ars
-value: 10
+#timeout: 3s
+^
 ```
 
-must become:
+the ConstantDeclaration's:
 
 ```text
-AssignmentStatement
+line
+column
 ```
 
-while:
+come directly from the CONSTANT_IDENT token.
 
-```ars
-value = 10
-```
-
-must become:
-
-```text
-ExpressionStatement
-└── BinaryExpression(EQUAL)
-```
-
-Do NOT treat `=` as assignment.
-
-Do NOT introduce `==`.
+Do not use the name characters after `#` as a different starting position.
 
 ---
 
-# Assignment detection
+# Exact name preservation
 
-Use token lookahead.
+Do not normalize names.
 
-Conceptually:
+These remain distinct syntactically:
+
+```ars
+#limit: 1
+#Limit: 2
+#LIMIT: 3
+```
+
+Store the exact lexer token value.
+
+---
+
+# Parser dispatch
+
+Extend:
 
 ```text
-current == IDENT
-peek() == COLON
+parse_statement()
 ```
 
-means the statement is a simple AssignmentStatement.
+conceptually:
 
-Do not parse an arbitrary expression first and then attempt to reinterpret it as an assignment target.
+```text
+if current == CONSTANT_IDENT:
+    parse constant declaration
 
-The grammar is intentionally explicit.
+else if current == IDENT and peek == COLON:
+    parse assignment
+
+else:
+    parse expression statement
+```
+
+Check CONSTANT_IDENT before falling back to expression parsing.
+
+CONSTANT_IDENT is not an expression token.
 
 ---
 
-# Assignment target is IDENT only
+# Constant declaration grammar
 
-For TASK 025 support only:
+Grammar for this milestone is exactly:
 
-```ars
-name: value
+```text
+CONSTANT_IDENT COLON expression
 ```
 
-Do NOT implement:
+Process conceptually:
 
-```ars
-response.code: 200
-```
+1. consume CONSTANT_IDENT;
+2. require COLON;
+3. parse RHS using existing `parse_expression()`;
+4. construct ConstantDeclaration;
+5. verify statement boundary is NEWLINE or EOF;
+6. do NOT consume NEWLINE.
 
-as member assignment.
-
-Do NOT implement:
-
-```ars
-factory(): value
-```
-
-or:
-
-```ars
-(thing): value
-```
-
-as assignments.
-
-Do NOT introduce generalized l-values.
-
-If the authoritative 0.0.1 specification explicitly requires assignable members, report that as an ambiguity/conflict rather than silently broadening this milestone.
+Reuse current ParserError and cursor helpers.
 
 ---
 
-# Constant declarations remain separate
+# Required COLON
 
 Source:
 
@@ -352,772 +280,514 @@ Source:
 #timeout: 3s
 ```
 
-uses:
+is valid.
 
-```text
-CONSTANT_IDENT
+But:
+
+```ars
+#timeout 3s
 ```
 
-and does NOT belong to AssignmentStatement.
+must fail at the NUMBER/DURATION token after the name because COLON is required.
 
-Do NOT treat it as:
+Likewise:
 
-```text
-AssignmentStatement(name="timeout", ...)
+```ars
+#timeout = 3s
 ```
 
-TASK 026 will introduce a dedicated:
+must fail at EQ.
+
+Do NOT interpret `=` as declaration syntax.
+
+---
+
+# `#name = value` is NOT equality expression
+
+CONSTANT_IDENT has declaration-only lexical meaning in this grammar.
+
+Therefore:
+
+```ars
+#timeout = 3s
+```
+
+must NOT become:
+
+```text
+ExpressionStatement(
+    BinaryExpression(EQUAL, ...)
+)
+```
+
+because CONSTANT_IDENT is not an Identifier expression.
+
+Raise ParserError requiring COLON.
+
+---
+
+# Full expression RHS
+
+The constant value may be any expression already supported.
+
+Examples:
+
+```ars
+#limit: 10
+#name: "ARS"
+#enabled: true
+#timeout: 3s
+#usage: 92.5%
+
+#result: 1 + 2 * 3
+#healthy: response.code = 200
+#selected: config.timeout ?? 3s
+#ports: 1..65535
+#step_ports: 1..100 by 2
+#status: target.ping()
+#value: response.data
+```
+
+Do not restrict constants to literals.
+
+---
+
+# Parser does not evaluate RHS
+
+Do not attempt to calculate:
+
+```ars
+#limit: 5 + 5
+```
+
+into:
+
+```text
+10
+```
+
+AST must retain the expression tree.
+
+---
+
+# Constant versus normal assignment
+
+These must produce different AST node types:
+
+```ars
+#limit: 10
+```
+
+→
 
 ```text
 ConstantDeclaration
 ```
 
-AST node and parser branch.
+while:
 
-For TASK 025, CONSTANT_IDENT at statement start remains unsupported and should produce ParserError.
+```ars
+limit: 10
+```
 
----
-
-# ExpressionStatement
-
-Add:
+→
 
 ```text
-ExpressionStatement
+AssignmentStatement
 ```
 
-conceptually:
-
-```python
-ExpressionStatement(
-    line: int,
-    column: int,
-    expression: Expression,
-)
-```
-
-Examples:
-
-```ars
-print("hello")
-target.ping()
-1 + 2
-value = 10
-```
-
-all may be syntactically represented as ExpressionStatement.
+The only syntactic difference is the leading `#`, already preserved lexically through CONSTANT_IDENT.
 
 ---
 
-# ExpressionStatement position
+# Constant references
 
-Use:
+ARS constant declaration:
+
+```ars
+#timeout: 3s
+```
+
+is later referenced as:
+
+```ars
+timeout
+```
+
+without `#`.
+
+Therefore this source:
+
+```ars
+value: timeout
+```
+
+uses ordinary:
 
 ```text
-expression.line
-expression.column
+IDENT("timeout")
 ```
 
-for the statement position.
+on the RHS.
 
-Example:
-
-```ars
-print("hello")
-```
-
-ExpressionStatement starts at `print`.
-
----
-
-# Why allow arbitrary expression statements
-
-Parser is responsible for syntax, not whether an expression has useful side effects.
-
-Therefore even:
-
-```ars
-1 + 2
-```
-
-may parse as:
+Do NOT create:
 
 ```text
-ExpressionStatement(
-    BinaryExpression(ADD, ...)
-)
+ConstantReferenceExpression
 ```
 
-A future validator may decide whether useless pure-expression statements should be rejected or warned about.
+or special constant lookup syntax.
 
-Do not add effect analysis to Parser.
+A constant reference is syntactically an Identifier.
+
+The future scope/validator/interpreter decides whether that identifier resolves to a constant.
 
 ---
 
-# parse_statement()
+# No CONSTANT_IDENT expression
 
-Add a parser method conceptually equivalent to:
+This remains invalid as an expression:
 
-```python
-parse_statement() -> Statement
+```ars
+value: #timeout
 ```
 
-This becomes the statement-level parser entry point.
+because `#timeout` is declaration syntax, not reference syntax.
 
-TASK 025 does NOT add:
+If parser encounters CONSTANT_IDENT while parsing the RHS expression, it must raise ParserError through existing primary-expression behavior.
 
-```text
-parse_program()
-```
-
-yet.
+Do not convert it to Identifier.
 
 ---
 
-# Statement dispatch
+# No constant runtime semantics
 
-Conceptually:
+This task does NOT determine:
 
-```text
-parse_statement
-    ↓
-if current == IDENT and peek == COLON:
-    parse AssignmentStatement
-else:
-    parse ExpressionStatement
-```
+- whether constants are global or local;
+- whether constants may exist inside functions;
+- whether redeclaration is allowed;
+- whether shadowing is allowed;
+- whether assignment to a constant is allowed;
+- when RHS is evaluated;
+- whether constant RHS must be pure.
 
-Later milestones will extend this dispatcher with branches for:
+Those belong to validator/interpreter/scope milestones.
 
-```text
-CONSTANT_IDENT
-IF
-FUNC
-RETURN
-FOR
-LOOP
-BREAK
-CONTINUE
-...
-```
-
-Do not add those branches now.
+Parser only records declaration syntax.
 
 ---
 
-# Assignment parsing
+# No duplicate checking
 
-Conceptually:
+These two statements may each parse independently:
 
-```text
-consume IDENT
-consume COLON
-parse_expression()
-construct AssignmentStatement
+```ars
+#limit: 10
+#limit: 20
 ```
 
-Use existing cursor helpers and ParserError infrastructure.
+TASK 026 does not parse a Program and does not check declaration collisions.
 
-Do not manually duplicate token traversal.
+Do not add symbol tables to Parser.
 
 ---
 
-# Assignment RHS
+# No reassignment checking
 
-The RHS is a complete currently supported expression.
-
-Examples:
+Likewise parser does not reject, based on prior context:
 
 ```ars
-value: 1 + 2 * 3
+#limit: 10
+limit: 20
 ```
 
-```ars
-enabled: a = b or ready
-```
+The two statements have valid independent syntax.
 
-```ars
-timeout: config.timeout ?? 3s
-```
-
-```ars
-ports: 1..100 by 2
-```
-
-```ars
-state: target.status()
-```
-
-All should parse using the already completed expression parser.
+A later semantic stage determines whether the second statement illegally modifies a constant.
 
 ---
 
-# Empty assignment RHS
+# Missing RHS at EOF
 
 Source:
 
 ```ars
-value:
+#timeout:
 ```
 
-must fail.
+must fail at EOF.
 
-If EOF follows COLON:
-
-```text
-ParserError at EOF
-```
-
-If NEWLINE follows COLON:
-
-```text
-ParserError at NEWLINE
-```
-
-Do not create an assignment with:
-
-```text
-value=None
-```
-
-Do not synthesize NullLiteral.
+Do not synthesize NullLiteral or None.
 
 ---
 
-# NEWLINE is a statement boundary
+# Missing RHS at NEWLINE
 
-TASK 025 does NOT consume NEWLINE.
-
-After successfully parsing a statement from:
+Physical source:
 
 ```ars
-value: 10
+#timeout:
+next: 10
 ```
 
-with token stream:
+must fail at NEWLINE.
 
-```text
-IDENT COLON NUMBER NEWLINE EOF
-```
-
-`parse_statement()` must leave:
-
-```text
-NEWLINE
-```
-
-as current.
-
-NEWLINE consumption belongs to Program/statement-list parsing in a later milestone.
+Do not continue declaration RHS onto the next physical line.
 
 ---
 
-# EOF is also a statement boundary
-
-Source with no trailing newline:
-
-```ars
-value: 10
-```
-
-may end:
-
-```text
-IDENT COLON NUMBER EOF
-```
-
-This is a valid single statement.
-
-After parsing:
-
-```text
-current == EOF
-```
-
----
-
-# Statement boundary validation
-
-Although TASK 025 does not consume NEWLINE/EOF, a successfully parsed statement must end at a valid statement boundary.
-
-For this milestone valid boundaries are:
-
-```text
-NEWLINE
-EOF
-```
-
-After parsing the statement contents, if current is another token, raise ParserError.
-
-This prevents partial expressions from being silently accepted as complete statements.
-
----
-
-# Why statement boundary validation matters
-
-Expression parsing intentionally allows partial parsing so that larger grammar constructs can compose.
-
-For example:
-
-```ars
-values[0]
-```
-
-currently parses expression:
-
-```text
-Identifier("values")
-```
-
-and leaves:
-
-```text
-LBRACKET
-```
-
-because indexing is unsupported.
-
-At statement level this must NOT silently become a valid:
-
-```text
-ExpressionStatement(Identifier("values"))
-```
-
-with unconsumed `[0]`.
-
-Instead:
-
-```text
-parse_statement()
-```
-
-should report unexpected trailing syntax at LBRACKET.
-
----
-
-# Assignment boundary validation
-
-Likewise:
-
-```ars
-value: 10 20
-```
-
-must fail because after parsing RHS `10`, the next NUMBER is not NEWLINE/EOF.
-
-Do not silently accept the first part.
-
----
-
-# Unsupported generalized assignment
-
-Example:
-
-```ars
-response.code: 200
-```
-
-Current expression parsing can consume:
-
-```text
-response.code
-```
-
-and then encounter COLON.
-
-Since member assignments are not supported by TASK 025, `parse_statement()` must fail at COLON.
-
-Do not return ExpressionStatement(response.code) while leaving COLON behind.
-
----
-
-# Unsupported chained colon
+# Missing COLON at EOF
 
 Source:
 
 ```ars
-a: b: c
+#timeout
+```
+
+must raise ParserError at EOF while expecting COLON.
+
+---
+
+# Wrong separator
+
+Source:
+
+```ars
+#timeout = 3s
+```
+
+must raise ParserError at EQ.
+
+---
+
+# Trailing unsupported syntax
+
+Statement-boundary validation introduced in TASK 025 remains required.
+
+Example:
+
+```ars
+#limit: 10 20
+```
+
+must fail at the second NUMBER.
+
+Do not return a successful ConstantDeclaration with unconsumed syntax.
+
+---
+
+# Chained COLON
+
+Source:
+
+```ars
+#a: b: c
 ```
 
 must fail.
 
 Process:
 
-1. recognize assignment `a:`;
-2. RHS parser reads Identifier `b`;
-3. current becomes COLON;
-4. statement-boundary validation rejects it.
+```text
+#a:
+  RHS → Identifier("b")
+  current → COLON
+  boundary validation → ParserError
+```
 
-Do not create nested assignments.
-
-Colon is not an expression operator.
+Do not create nested declaration/assignment semantics.
 
 ---
 
-# Expression equality statement
+# Member declaration target unsupported
+
+Only CONSTANT_IDENT may declare a constant.
+
+Do NOT introduce syntax such as:
+
+```ars
+#config.timeout: 3s
+```
+
+as a member constant declaration.
+
+The lexer/parser contract does not define that form here.
+
+---
+
+# `#` remains declaration prefix
+
+Do not create a standalone HASH AST node or parser operator.
+
+Lexer already owns the lexical combination:
+
+```text
+# + identifier
+    ↓
+CONSTANT_IDENT
+```
+
+Parser receives the combined token.
+
+---
+
+# Keyword-shaped constant names
+
+The lexer currently treats an immediate valid identifier after `#` as a CONSTANT_IDENT according to its established lexical contract.
+
+Therefore if existing lexer behavior allows something like:
+
+```ars
+#if: 10
+```
+
+and emits:
+
+```text
+CONSTANT_IDENT("if")
+```
+
+the parser should not independently run keyword classification again.
+
+Use the token contract.
+
+Do not second-guess lexer classification.
+
+If the ARS specification explicitly forbids keyword-shaped constant names and the lexer currently allows them, report that inconsistency instead of adding ad-hoc parser checks.
+
+---
+
+# Statement boundaries
+
+After a successful ConstantDeclaration, the current token must be:
+
+```text
+NEWLINE
+```
+
+or:
+
+```text
+EOF
+```
+
+Use the same statement-boundary policy already implemented for AssignmentStatement / ExpressionStatement.
+
+Do NOT consume NEWLINE.
+
+---
+
+# Example with NEWLINE
 
 Source:
 
 ```ars
-value = 10
+#limit: 10
+value: 5
 ```
 
-must parse the full equality expression because EQ is already a supported infix operator.
+Calling `parse_statement()` once at the beginning must:
 
-Then wrap it:
+1. return ConstantDeclaration("limit", ...);
+2. leave NEWLINE current;
+3. NOT parse `value: 5`.
 
-```text
-ExpressionStatement
-└── BinaryExpression(EQUAL)
-```
-
-Current must end at NEWLINE or EOF.
+Program parsing is still a later milestone.
 
 ---
 
-# Function call statement
+# EOF-terminated declaration
 
-Critical case:
+Source with no trailing newline:
+
+```ars
+#limit: 10
+```
+
+must parse successfully and leave EOF current.
+
+---
+
+# ExpressionStatement regression
+
+These remain ExpressionStatement:
 
 ```ars
 print("hello")
-```
-
-must become:
-
-```text
-ExpressionStatement
-└── CallExpression
-    ├── callee = Identifier("print")
-    └── arguments = ("hello",)
-```
-
-No special PrintStatement.
-
-`print` is just an ordinary call at Parser level.
-
----
-
-# Member call statement
-
-Example:
-
-```ars
 target.ping()
+value = 10
+1 + 2
 ```
 
-must become:
-
-```text
-ExpressionStatement
-└── CallExpression
-    └── MemberExpression(...)
-```
-
-Do not create MethodCallStatement.
+Do not let CONSTANT_IDENT support alter ordinary statement dispatch.
 
 ---
 
-# Network-shaped expression statement
+# AssignmentStatement regression
 
-Now this realistic ARS-shaped syntax can be represented as one statement:
-
-```ars
-target.tcp(443).open()
-```
-
-The statement layer simply wraps the existing expression AST.
-
-Do not introduce network semantics.
-
----
-
-# Expression statement with null coalescing
-
-This may parse syntactically:
-
-```ars
-config.timeout ?? 3s
-```
-
-as an ExpressionStatement wrapping NullCoalesceExpression.
-
-Parser does not decide whether that has useful side effects.
-
----
-
-# Assignment with call RHS
-
-Example:
-
-```ars
-result: target.ping()
-```
-
-must parse as AssignmentStatement whose value is CallExpression.
-
----
-
-# Assignment with member RHS
-
-Example:
-
-```ars
-status: response.code
-```
-
-must parse.
-
----
-
-# Assignment with range RHS
-
-Example:
-
-```ars
-ports: 1..65535
-```
-
-must parse.
-
----
-
-# Assignment with range step
-
-```ars
-ports: 1..100 by 2
-```
-
-must parse.
-
----
-
-# Assignment with comparison RHS
-
-Example:
-
-```ars
-healthy: status = 200
-```
-
-This is syntactically:
-
-```text
-AssignmentStatement
-├── name = "healthy"
-└── value = BinaryExpression(EQUAL)
-```
-
-Do not confuse the inner `=` with assignment.
-
----
-
-# Assignment with logical RHS
-
-```ars
-healthy: ready and connected
-```
-
-must parse normally.
-
----
-
-# Assignment with unary RHS
-
-```ars
-disabled: not enabled
-```
-
-must parse normally.
-
----
-
-# Assignment with grouped RHS
-
-```ars
-result: (1 + 2) * 3
-```
-
-must parse normally.
-
----
-
-# No implicit declaration semantics in Parser
-
-Whether:
+These remain AssignmentStatement:
 
 ```ars
 value: 10
+timeout: config.timeout ?? 3s
+ports: 1..10
 ```
-
-creates a new variable or replaces an existing variable is NOT parser responsibility.
-
-Parser only produces AssignmentStatement.
-
-Scope semantics belong to the interpreter/validator.
 
 ---
 
-# No mutability/constant checks
+# Constant declaration is not AssignmentStatement
 
-Parser does not know whether:
+Do NOT subclass ConstantDeclaration from AssignmentStatement.
 
-```ars
-timeout: 10
-```
+Both may share similar fields, but they have distinct ARS semantics.
 
-attempts to overwrite a constant.
-
-Do not perform scope lookup.
-
-Constant rules will be enforced later.
-
----
-
-# Empty statement
-
-Calling `parse_statement()` when current is:
+Preferred hierarchy:
 
 ```text
-NEWLINE
+Statement
+├── AssignmentStatement
+├── ConstantDeclaration
+└── ExpressionStatement
 ```
 
-must NOT silently skip the newline.
+Do not encode:
 
-TASK 027 Program parsing will own blank/newline handling.
+```text
+is_constant: bool
+```
 
-For TASK 025, NEWLINE is not itself a Statement.
+inside AssignmentStatement instead.
 
-Raise ParserError if parse_statement is explicitly called at NEWLINE.
+A distinct AST node makes semantic handling explicit.
 
 ---
 
-# EOF is not a statement
+# Why no `is_constant` flag
 
-Likewise, calling:
+Avoid a generic AST such as:
 
 ```python
-parse_statement()
+AssignmentStatement(
+    name="timeout",
+    value=...,
+    is_constant=True,
+)
 ```
 
-while already at EOF must raise ParserError rather than returning:
+ARS source explicitly distinguishes declarations with `#`.
 
-```text
-None
-EmptyStatement
-```
-
-Program parsing will determine that EOF means no more statements.
-
----
-
-# INDENT/DEDENT are not statements
-
-Calling parse_statement at:
-
-```text
-INDENT
-DEDENT
-```
-
-must fail.
-
-Block parsing will own these tokens later.
-
-Do not skip them automatically.
-
----
-
-# Keywords remain unsupported statement starts
-
-For TASK 025 these remain unsupported:
-
-```text
-IF
-ELIF
-ELSE
-FUNC
-RETURN
-FOR
-LOOP
-BREAK
-CONTINUE
-COLLECT
-EXCEPT
-WHEN
-```
-
-Do not accidentally turn them into expression statements.
-
-Their primary parsing already fails, and that is correct until their statement milestones.
-
----
-
-# Constant declaration remains unsupported
-
-Again:
-
-```ars
-#timeout: 3s
-```
-
-must not parse as AssignmentStatement.
-
-TASK 026 handles it.
-
----
-
-# Named/system flags remain unsupported
-
-Do not implement statements or expressions beginning:
-
-```ars
-.timeout: 2s
-.critical
-```
-
-Leading DOT remains unsupported without a member receiver.
-
----
-
-# No statement terminator token consumption
-
-Do NOT consume:
-
-```text
-NEWLINE
-EOF
-```
-
-as part of AssignmentStatement or ExpressionStatement.
-
-EOF cannot really be consumed past itself anyway; maintain current cursor behavior.
-
-The future statement-list parser needs ownership of separators.
-
----
-
-# No semicolon support
-
-Do not introduce:
-
-```ars
-a: 1; b: 2
-```
-
-ARS currently uses NEWLINE/indentation structure.
-
-No SEMICOLON token exists.
+Using a separate node gives future validator/interpreter clean dispatch and avoids boolean mode fields.
 
 ---
 
 # AST immutability
 
-Follow current AST conventions.
+Follow existing frozen/value-object conventions.
 
-AssignmentStatement and ExpressionStatement should be immutable value objects if the rest of AST is frozen.
+ConstantDeclaration contains passive syntax data only.
 
-No execution methods.
+No mutation/execution APIs.
 
 ---
 
@@ -1128,15 +798,14 @@ Do NOT store:
 ```text
 Token
 TokenType
-Parser
 Lexer
+Parser
 scope
+symbol table
 runtime value
 ```
 
-inside statements.
-
-AssignmentStatement stores syntax data only.
+inside ConstantDeclaration.
 
 ---
 
@@ -1145,79 +814,92 @@ AssignmentStatement stores syntax data only.
 Add focused tests, preferably:
 
 ```text
-tests/ast/test_statement_foundation.py
-tests/parser/test_assignment_expression_statements.py
+tests/ast/test_constant_declaration.py
+tests/parser/test_constant_declarations.py
 ```
 
 or equivalent current organization.
 
-Do not remove any expression tests.
+Do not remove existing statement tests.
 
 ---
 
-# AST tests — AssignmentStatement
+# AST test — hierarchy
 
-Verify:
+Verify ConstantDeclaration is:
 
-- subclass of Statement/Node;
-- exact name retained;
-- value retained;
-- source position retained;
-- structural equality;
-- immutability.
-
----
-
-# AST tests — ExpressionStatement
-
-Verify:
-
-- subclass of Statement/Node;
-- expression retained;
-- source position retained;
-- structural equality;
-- immutability.
-
----
-
-# Parser test — simple assignment
-
-```ars
-value: 10
+```text
+Statement
+Node
 ```
 
-must return AssignmentStatement.
+and not Expression.
 
 ---
 
-# Parser test — string assignment
+# AST test — fields
 
-```ars
-name: "ARS"
+Construct directly and verify:
+
+```text
+line
+column
+name
+value
 ```
 
 ---
 
-# Parser test — boolean assignment
+# AST test — equality
+
+Equivalent ConstantDeclaration nodes compare equal according to current AST semantics.
+
+---
+
+# AST test — immutability
+
+Preserve frozen AST behavior.
+
+---
+
+# Parser test — simple constant
 
 ```ars
-enabled: true
+#limit: 10
+```
+
+must return ConstantDeclaration.
+
+---
+
+# Parser test — duration
+
+```ars
+#timeout: 3s
 ```
 
 ---
 
-# Parser test — duration assignment
+# Parser test — string
 
 ```ars
-timeout: 3s
+#host: "api.example.com"
 ```
 
 ---
 
-# Parser test — percentage assignment
+# Parser test — boolean
 
 ```ars
-usage: 92.5%
+#enabled: true
+```
+
+---
+
+# Parser test — percentage
+
+```ars
+#threshold: 92.5%
 ```
 
 ---
@@ -1225,41 +907,43 @@ usage: 92.5%
 # Parser test — arithmetic RHS
 
 ```ars
-result: 1 + 2 * 3
+#limit: 5 * 2 + 1
 ```
 
-must preserve arithmetic AST precedence.
+must preserve expression precedence.
 
 ---
 
-# Parser test — call RHS
+# Parser test — member/call RHS
 
 ```ars
-result: target.ping()
+#status: target.status()
 ```
 
----
-
-# Parser test — member RHS
-
-```ars
-status: response.code
-```
+must parse.
 
 ---
 
 # Parser test — range RHS
 
 ```ars
-ports: 1..65535
+#ports: 1..65535
 ```
 
 ---
 
-# Parser test — coalescing RHS
+# Parser test — stepped range RHS
 
 ```ars
-timeout: config.timeout ?? 3s
+#ports: 1..100 by 2
+```
+
+---
+
+# Parser test — null coalescing RHS
+
+```ars
+#timeout: config.timeout ?? 3s
 ```
 
 ---
@@ -1267,269 +951,222 @@ timeout: config.timeout ?? 3s
 # Parser test — comparison RHS
 
 ```ars
-healthy: status = 200
+#healthy: response.code = 200
 ```
 
-must be AssignmentStatement containing BinaryExpression(EQUAL).
+must store BinaryExpression(EQUAL) as value.
 
 ---
 
-# Parser test — exact assignment name
+# Parser test — name excludes `#`
 
-Check case preservation for:
-
-```ars
-value: 1
-Value: 1
-VALUE: 1
-```
-
----
-
-# Parser test — expression statement call
+For:
 
 ```ars
-print("hello")
+#timeout: 3s
 ```
 
-must return ExpressionStatement.
-
----
-
-# Parser test — member call expression statement
-
-```ars
-target.ping()
-```
-
----
-
-# Parser test — chained postfix expression statement
-
-```ars
-target.tcp(443).open()
-```
-
----
-
-# Parser test — arbitrary pure expression statement
-
-```ars
-1 + 2
-```
-
-may parse syntactically as ExpressionStatement.
-
-No effect validation.
-
----
-
-# Parser test — equality is not assignment
-
-Critical test:
-
-```ars
-value = 10
-```
-
-must produce:
+verify:
 
 ```text
-ExpressionStatement
-└── BinaryExpression(EQUAL)
+declaration.name == "timeout"
 ```
 
-NOT AssignmentStatement.
+according to the established CONSTANT_IDENT lexer contract.
 
 ---
 
-# Parser test — colon assignment versus equality
+# Parser test — position starts at `#`
 
-Compare AST categories for:
-
-```ars
-value: 10
-```
-
-and:
-
-```ars
-value = 10
-```
-
-They must be unambiguously different.
+Use a nontrivial line/column and verify ConstantDeclaration uses the CONSTANT_IDENT position.
 
 ---
 
-# Parser test — NEWLINE remains current
+# Parser test — name case preservation
 
-Use real source:
+Test:
 
 ```ars
-value: 10
-next: 20
+#limit: 1
+#Limit: 1
+#LIMIT: 1
 ```
 
-Call parse_statement ONCE.
-
-After first statement, current must be NEWLINE.
-
-Do not parse the second statement in this task.
+independently and verify exact names.
 
 ---
 
-# Parser test — expression statement NEWLINE remains current
+# Parser test — constant versus assignment
 
-Same principle for:
+Compare:
 
 ```ars
-print("hello")
-next
+#limit: 10
 ```
 
-After one parse_statement call, current is NEWLINE.
+with:
+
+```ars
+limit: 10
+```
+
+The first must be ConstantDeclaration.
+
+The second must be AssignmentStatement.
 
 ---
 
-# Parser test — EOF boundary
-
-Source with no final newline:
+# Parser test — equality remains expression statement
 
 ```ars
-value: 10
+limit = 10
 ```
 
-must parse successfully and leave EOF current.
+must remain:
+
+```text
+ExpressionStatement(BinaryExpression(EQUAL))
+```
 
 ---
 
-# Parser test — missing assignment RHS EOF
+# Parser test — wrong separator
 
 ```ars
-value:
+#limit = 10
 ```
 
-with EOF must raise ParserError.
+must raise ParserError.
 
 ---
 
-# Parser test — missing assignment RHS NEWLINE
+# Parser test — missing colon EOF
+
+```ars
+#limit
+```
+
+must raise ParserError.
+
+---
+
+# Parser test — missing RHS EOF
+
+```ars
+#limit:
+```
+
+must raise ParserError.
+
+---
+
+# Parser test — missing RHS NEWLINE
 
 Physical:
 
 ```ars
-value:
-next
+#limit:
+value: 10
 ```
 
 must fail at NEWLINE.
 
-Do not continue RHS onto the next physical statement.
-
 ---
 
-# Parser test — malformed trailing expression
+# Parser test — declaration reference syntax
+
+Given:
 
 ```ars
-value: 10 20
+value: limit
 ```
 
-must fail at the second NUMBER because it is not a statement boundary.
+RHS must remain ordinary Identifier("limit").
+
+No ConstantReferenceExpression.
 
 ---
 
-# Parser test — member assignment unsupported
+# Parser test — CONSTANT_IDENT invalid on RHS
 
 ```ars
-response.code: 200
+value: #limit
 ```
 
-must raise ParserError at COLON.
-
-Do not create generalized assignment.
+must fail during expression parsing.
 
 ---
 
-# Parser test — chained colon unsupported
+# Parser test — trailing syntax
 
 ```ars
-a: b: c
+#limit: 10 20
+```
+
+must fail statement-boundary validation.
+
+---
+
+# Parser test — chained colon
+
+```ars
+#a: b: c
 ```
 
 must fail.
 
 ---
 
-# Parser test — indexing cannot hide trailing syntax
+# Parser test — NEWLINE remains current
+
+Source:
 
 ```ars
-values[0]
+#limit: 10
+value: 5
 ```
 
-must NOT become a successful ExpressionStatement while LBRACKET remains.
+After one call to parse_statement:
 
-parse_statement must reject the unsupported trailing syntax.
+```text
+current == NEWLINE
+```
 
 ---
 
-# Parser test — CONSTANT_IDENT unsupported
+# Parser test — EOF termination
+
+A constant declaration without a final physical newline must parse and leave EOF current.
+
+---
+
+# Keyword-shaped constant regression
+
+If current lexer tests already establish that:
 
 ```ars
-#timeout: 3s
+#if: 10
 ```
 
-must raise ParserError in TASK 025.
+lexes as CONSTANT_IDENT("if"), add a parser regression showing Parser obeys that token contract.
 
-Do not implement TASK 026 early.
+Do NOT create a new lexical policy inside Parser.
 
----
-
-# Parser test — NEWLINE is not a statement
-
-Calling parse_statement with NEWLINE current must raise ParserError.
-
----
-
-# Parser test — EOF is not a statement
-
-Calling parse_statement at EOF must raise ParserError.
-
----
-
-# Parser test — INDENT/DEDENT are not statements
-
-Verify both are rejected as direct statement starts.
-
----
-
-# Keyword statements not implemented
-
-At minimum verify one or more:
-
-```ars
-if
-func
-return
-```
-
-do not accidentally become ExpressionStatement.
+If specification forbids it, report the discrepancy.
 
 ---
 
 # Real Lexer → Parser → AST integration
 
-Use actual Lexer input for representative cases:
+Use real source for representative cases:
 
 ```ars
-value: 10
-result: value * 2
-timeout: config.timeout ?? 3s
-ports: 1..100 by 2
-healthy: response.code = 200
-print("hello")
-target.ping()
-target.tcp(443).open()
-value = 10
+#limit: 10
+#timeout: 3s
+#host: "api.example.com"
+#ports: 1..100 by 2
+#healthy: response.code = 200
+#fallback: config.timeout ?? 3s
 ```
 
 Verify:
@@ -1539,26 +1176,34 @@ SOURCE
  ↓
 LEXER
  ↓
-TOKENS
+CONSTANT_IDENT COLON ...
  ↓
 parse_statement()
  ↓
-AssignmentStatement / ExpressionStatement
+ConstantDeclaration
 ```
 
 ---
 
-# Existing expression regression
+# Existing statement regression
 
-All completed expression parser tests must stay green.
+All TASK 025 tests remain green.
 
-`parse_expression()` remains usable independently and keeps its previous partial-expression behavior.
+Especially:
 
-Do NOT make `parse_expression()` itself require NEWLINE/EOF.
+```ars
+value: 10
+```
 
-Statement boundary validation belongs only to `parse_statement()`.
+must remain AssignmentStatement,
 
-This distinction is important.
+and:
+
+```ars
+value = 10
+```
+
+must remain ExpressionStatement.
 
 ---
 
@@ -1570,7 +1215,7 @@ Run:
 python -m pytest
 ```
 
-All lexer, AST, cursor, expression, postfix, range, coalescing, comparison, arithmetic, and unary tests must remain green.
+All lexer, AST, expression, and statement tests must remain green.
 
 ---
 
@@ -1578,21 +1223,21 @@ All lexer, AST, cursor, expression, postfix, range, coalescing, comparison, arit
 
 Do NOT implement:
 
-- ConstantDeclaration;
 - Program;
 - parse_program();
 - statement lists;
-- automatic NEWLINE skipping;
-- blank lines;
+- NEWLINE consumption;
+- blank-line skipping;
 - INDENT/DEDENT blocks;
+- symbol tables;
+- constant lookup;
+- constant immutability enforcement;
+- duplicate declarations;
+- shadowing rules;
 - member assignment;
-- indexing;
-- lists;
-- function declarations;
-- return;
 - if;
-- elif;
-- else;
+- func;
+- return;
 - for;
 - loop;
 - break;
@@ -1601,10 +1246,8 @@ Do NOT implement:
 - except;
 - when;
 - validator;
-- scope semantics;
 - interpreter;
-- runtime execution;
-- built-in print execution.
+- runtime execution.
 
 Do not implement the next milestone.
 
@@ -1614,26 +1257,25 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. AssignmentStatement exists.
-2. ExpressionStatement exists.
-3. both derive from Statement.
-4. `IDENT COLON expression` parses as AssignmentStatement.
-5. assignment target is a simple identifier name only.
-6. complete current expression grammar may appear on assignment RHS.
-7. arbitrary expressions can become ExpressionStatement.
-8. `=` remains equality, not assignment.
-9. `value = 10` becomes ExpressionStatement.
-10. `value: 10` becomes AssignmentStatement.
-11. statement parsing validates NEWLINE/EOF boundary.
-12. parse_statement does not consume NEWLINE.
-13. EOF-terminated statements work.
-14. malformed trailing tokens are rejected.
-15. CONSTANT_IDENT remains unsupported.
-16. member assignment remains unsupported.
-17. Program parsing remains unimplemented.
-18. blocks remain unimplemented.
-19. full test suite passes.
-20. no next milestone was implemented.
+1. ConstantDeclaration exists.
+2. it derives from Statement.
+3. `CONSTANT_IDENT COLON expression` parses.
+4. name comes from the CONSTANT_IDENT semantic value.
+5. the leading `#` is not stored in the name.
+6. full existing expression grammar is allowed on RHS.
+7. constant declaration is distinct from AssignmentStatement.
+8. constant declaration is distinct from ExpressionStatement.
+9. `#name = value` is rejected.
+10. `name = value` remains equality expression statement.
+11. constant references remain ordinary Identifier expressions.
+12. CONSTANT_IDENT is not accepted as an expression.
+13. statement-boundary validation remains active.
+14. NEWLINE remains unconsumed.
+15. no scope/immutability semantics are implemented.
+16. Program parsing remains unimplemented.
+17. blocks remain unimplemented.
+18. full project test suite passes.
+19. no next milestone was implemented.
 
 ---
 
@@ -1643,7 +1285,7 @@ Report:
 
 ## Implemented
 
-Exact statement AST/parser functionality added.
+Exact ConstantDeclaration AST/parser functionality.
 
 ## Files changed
 
@@ -1653,80 +1295,57 @@ Exact files changed.
 
 Exact command and result.
 
-## Statement grammar
+## Syntax distinction
 
-Confirm:
-
-```text
-IDENT COLON expression
-```
-
-maps to AssignmentStatement.
-
-Confirm all other currently valid expressions may map to ExpressionStatement.
-
-## `:` versus `=`
-
-Explicitly confirm:
+Confirm all three:
 
 ```ars
-value: 10
+#limit: 10
+limit: 10
+limit = 10
 ```
 
-is AssignmentStatement,
+produce distinct intended AST categories.
 
-while:
+## Constant references
 
-```ars
-value = 10
-```
-
-is equality inside ExpressionStatement.
-
-## Statement boundaries
-
-Confirm parse_statement validates NEWLINE/EOF but does not consume NEWLINE.
+Confirm references use normal Identifier without `#`.
 
 ## Semantics boundary
 
 Confirm parser does NOT implement:
 
-- declaration/update semantics;
-- scope lookup;
-- effect validation;
-- execution.
+- immutability;
+- duplicate checks;
+- symbol lookup;
+- reassignment validation.
 
-## Unsupported syntax
+## Statement boundary
 
-Confirm:
-
-- ConstantDeclaration not implemented;
-- member assignment not implemented;
-- Program not implemented;
-- blocks not implemented.
+Confirm NEWLINE/EOF validation remains and NEWLINE is not consumed.
 
 ## Ambiguities
 
-Report any ARS 0.0.1 ambiguity regarding:
+Report any ARS 0.0.1 ambiguity/conflict regarding:
 
-- whether all expressions may be expression statements;
-- whether assignment targets may ever be member expressions;
-- whether `:` represents declaration, reassignment, or both semantically.
+- keyword-shaped constant names;
+- constant scope;
+- redeclaration;
+- whether constant RHS has restrictions.
 
-Do not invent semantic answers in Parser.
+Do not invent semantic behavior.
 
 ## Current pipeline
 
 ```text
 SOURCE → LEXER → TOKENS ✅
-
 EXPRESSION PARSER ✅
 
 STATEMENT PARSER
 ├── assignment ✅
+├── constant declaration ✅
 └── expression statement ✅
 
-CONSTANT DECLARATION ❌
 PROGRAM / NEWLINES ❌
 BLOCKS ❌
 INTERPRETER ❌
@@ -1734,6 +1353,6 @@ INTERPRETER ❌
 
 ## Next milestone
 
-`Parser: constant declarations`
+`Parser: Program and NEWLINE handling`
 
 Do not implement it.

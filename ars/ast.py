@@ -31,6 +31,14 @@ class AssignmentStatement(Statement):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ConstantDeclaration(Statement):
+    """An ARS constant declaration with an unevaluated value expression."""
+
+    name: str
+    value: Expression
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ExpressionStatement(Statement):
     """An ARS expression used in statement position."""
 

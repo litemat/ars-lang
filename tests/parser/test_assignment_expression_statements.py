@@ -1,6 +1,5 @@
 import pytest
 
-import ars.ast as ars_ast
 from ars.ast import (
     AssignmentStatement,
     BinaryExpression,
@@ -356,19 +355,6 @@ def test_statement_boundary_rejects_unsupported_trailing_syntax(
     assert parser.current().type is actual
 
 
-def test_constant_identifier_statement_remains_unsupported() -> None:
-    parser = parser_for("#timeout: 3s")
-    initial = parser.current()
-
-    with pytest.raises(ParserError) as error:
-        parser.parse_statement()
-
-    assert error.value.expected == "expression"
-    assert error.value.actual is TokenType.CONSTANT_IDENT
-    assert parser.current() is initial
-    assert not hasattr(ars_ast, "ConstantDeclaration")
-
-
 @pytest.mark.parametrize(
     ("token_type", "value"),
     [
@@ -417,4 +403,3 @@ def test_parse_expression_keeps_partial_composition_behavior() -> None:
 
 def test_program_and_block_parsing_are_not_implemented() -> None:
     assert not hasattr(Parser, "parse_program")
-    assert not hasattr(ars_ast, "ConstantDeclaration")

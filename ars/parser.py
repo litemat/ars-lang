@@ -8,6 +8,7 @@ from ars.ast import (
     BinaryOperator,
     BooleanLiteral,
     CallExpression,
+    ConstantDeclaration,
     DurationLiteral,
     Expression,
     ExpressionStatement,
@@ -143,11 +144,21 @@ class Parser:
     def parse_statement(self) -> Statement:
         """Parse one statement and leave its NEWLINE or EOF boundary current."""
 
-        if self.check(TokenType.IDENT) and self.peek().type is TokenType.COLON:
+        if self.check(TokenType.CONSTANT_IDENT):
             name = self.advance()
             self.expect(TokenType.COLON)
             value = self.parse_expression()
-            statement: Statement = AssignmentStatement(
+            statement: Statement = ConstantDeclaration(
+                line=name.line,
+                column=name.column,
+                name=name.value,
+                value=value,
+            )
+        elif self.check(TokenType.IDENT) and self.peek().type is TokenType.COLON:
+            name = self.advance()
+            self.expect(TokenType.COLON)
+            value = self.parse_expression()
+            statement = AssignmentStatement(
                 line=name.line,
                 column=name.column,
                 name=name.value,
