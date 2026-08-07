@@ -1,16 +1,31 @@
-# TASK 004 — Lexer: identifiers and keywords
+# TASK 005 — Lexer: constant identifiers
 
 ## Goal
 
-Implement lexical recognition of ARS identifiers and reserved keywords.
+Implement lexical recognition of ARS constant identifiers.
 
-This task implements ONLY:
+ARS constants are declared using a leading `#`.
 
-- ordinary identifiers;
-- reserved keyword recognition;
-- boolean/null keyword recognition through the existing token model.
+Example:
 
-Do not implement constants beginning with `#`, numbers, strings, punctuation, operators, member access, system flags, indentation, parser functionality, or runtime functionality.
+```ars
+#timeout: 3s
+#servers: ['a', 'b']
+```
+
+For this milestone, implement ONLY the lexical recognition of:
+
+```text
+#identifier
+```
+
+as:
+
+```text
+TokenType.CONSTANT_IDENT
+```
+
+Do not implement the following colon, value expressions, numbers, strings, lists, parser semantics, constant immutability, or runtime behavior yet.
 
 ---
 
@@ -21,7 +36,7 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant identifier/keyword sections of `docs/specs/ARS_0.0.1.md`
+- relevant constant/identifier sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
 - all existing lexer tests
@@ -32,400 +47,349 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Do not implement requirements from ARS 0.0.2 or ARS 0.0.3.
+Later specifications may be consulted only for architectural awareness.
+
+Do not implement later-version features.
 
 ---
 
-# Existing lexer behavior
+# Existing behavior
 
 The lexer currently supports:
 
 - source traversal;
-- 1-based line/column tracking;
-- horizontal whitespace skipping;
-- LF newlines;
-- CRLF newlines;
+- source position tracking;
+- horizontal whitespace;
+- LF and CRLF;
 - NEWLINE;
 - EOF;
-- `--` line comments;
-- temporary `LexerError` for unsupported characters.
+- `--` comments;
+- ordinary identifiers;
+- keywords;
+- `true`;
+- `false`;
+- `null`;
+- temporary lexer errors for unsupported input.
 
 Preserve all existing behavior.
 
 ---
 
-# Identifier syntax
+# Constant identifier syntax
 
-For this milestone, ordinary ARS identifiers follow:
+A constant identifier starts with:
+
+```text
+#
+```
+
+followed immediately by a valid ARS identifier.
+
+The identifier rules remain:
 
 ```text
 [A-Za-z_][A-Za-z0-9_]*
 ```
 
-Examples of valid identifiers:
+Valid examples:
 
 ```ars
-server
-timeout
-node1
-db_primary
-_internal
-HTTP2
-a
-_
+#timeout
+#default_timeout
+#servers
+#node1
+#_internal
+#HTTP2
+#_
 ```
 
-Identifiers are case-sensitive.
-
-Therefore these are distinct:
+Each must produce exactly ONE:
 
 ```text
-server
-Server
-SERVER
+CONSTANT_IDENT
 ```
 
-Do not perform case normalization.
+token.
 
 ---
 
-# Identifier token
+# Token value
 
-An ordinary identifier must emit:
+The `#` is syntax and must NOT be part of the token value.
 
-```text
-TokenType.IDENT
-```
-
-with its source text as the token value.
-
-Example source:
+Example:
 
 ```ars
-server
+#timeout
 ```
 
-Expected token conceptually:
+must produce conceptually:
 
 ```python
 Token(
-    TokenType.IDENT,
-    "server",
+    TokenType.CONSTANT_IDENT,
+    "timeout",
     line=1,
     column=1,
 )
 ```
 
-followed by EOF.
-
----
-
-# Keywords
-
-Use the existing keyword table from:
-
-```text
-ars/tokens.py
-```
-
-Do not duplicate the keyword list inside `lexer.py`.
-
-The lexer should scan an identifier-like word first, then determine whether it is a reserved keyword using the existing keyword lookup.
-
-Conceptually:
-
-```text
-scan identifier text
-       ↓
-keyword_type(text)
-       ↓
-keyword token OR IDENT
-```
-
----
-
-# Reserved keywords currently defined
-
-The current token model already contains keywords such as:
-
-```text
-func
-return
-when
-
-if
-elif
-else
-
-for
-in
-by
-loop
-break
-continue
-collect
-
-except
-
-and
-or
-not
-is
-
-true
-false
-null
-```
-
-Do not add new keywords unless they are already explicitly required by the current ARS 0.0.1 specification and token model.
-
-In particular, do NOT introduce later-version resource words merely because they appear in future specifications.
-
-Words such as:
-
-```text
-service
-disk
-systemd
-audit
-parallel
-http
-tcp
-log
-```
-
-must remain ordinary identifiers unless the current token model/specification explicitly defines them as keywords.
-
----
-
-# Boolean and null values
-
-The existing token model uses dedicated token types:
-
-```text
-TRUE
-FALSE
-NULL
-```
-
-When the source contains:
-
-```ars
-true
-false
-null
-```
-
-emit their dedicated token types.
-
-Token values should represent their eventual semantic literal values consistently:
+NOT:
 
 ```python
-true  -> True
-false -> False
-null  -> None
+Token(
+    TokenType.CONSTANT_IDENT,
+    "#timeout",
+    ...
+)
 ```
 
-Do not merely store the strings `"true"`, `"false"`, `"null"` if the existing token-model conventions already establish semantic values.
-
-This decision should remain consistent with existing token tests.
+The source position of the token must point to the `#`.
 
 ---
 
-# Keyword values
+# Why CONSTANT_IDENT is a single token
 
-For structural language keywords such as:
+The existing ARS token model already defines:
 
-```ars
-func
-return
-if
-for
-except
+```text
+CONSTANT_IDENT
 ```
 
-use a consistent token value policy.
-
-Preferred behavior:
-
-```python
-Token(TokenType.FUNC, "func", ...)
-Token(TokenType.RETURN, "return", ...)
-```
-
-unless the existing specification or implementation defines another representation.
-
-Do not invent semantic objects for structural keywords.
-
----
-
-# Case sensitivity
-
-Keywords are lowercase and case-sensitive.
+There is no standalone HASH token.
 
 Therefore:
 
 ```ars
-func
+#timeout
 ```
 
-is a keyword.
+is lexically represented as:
 
-But:
+```text
+CONSTANT_IDENT("timeout")
+```
+
+Do not introduce a new `HASH` token.
+
+Do not modify this design during this task.
+
+---
+
+# Constants versus normal identifiers
+
+These must remain distinct:
 
 ```ars
-Func
-FUNC
-True
-TRUE
-Null
+timeout
+#timeout
 ```
 
-are ordinary identifiers.
-
-Do NOT normalize them to lowercase.
-
----
-
-# Identifier boundaries
-
-The lexer must stop scanning an identifier when the next character cannot belong to the identifier.
-
-Examples:
+Expected:
 
 ```text
-"abc def"
+IDENT("timeout")
+CONSTANT_IDENT("timeout")
 ```
 
-must produce two identifiers separated by skipped whitespace.
+The leading `#` only affects the constant declaration token.
 
-```text
-"abc\n"
-```
-
-must produce:
-
-```text
-IDENT("abc")
-NEWLINE
-EOF
-```
-
-A comment immediately following whitespace must continue to work:
-
-```text
-"abc -- comment\n"
-```
-
-must produce:
-
-```text
-IDENT("abc")
-NEWLINE
-EOF
-```
-
-No comment token is emitted.
-
----
-
-# Digits inside identifiers
-
-Digits are allowed after the first character.
-
-Valid:
+Later references to the constant will use the ordinary identifier name:
 
 ```ars
-server1
-http2
-node123
-a1b2
+#timeout: 3s
+
+print(timeout)
 ```
 
-Invalid as an identifier start:
+The second `timeout` will eventually lex as:
 
 ```text
-1server
+IDENT("timeout")
 ```
 
-Numbers themselves are NOT implemented in this milestone.
+Do not attempt to resolve constants lexically.
 
-Therefore input beginning with a digit should still produce the current temporary unsupported-input behavior rather than silently becoming an identifier.
-
-Do not implement number literals yet.
+The lexer does not know symbol semantics.
 
 ---
 
-# Underscores
+# Keywords after
 
-Underscores are valid both:
+A name following `#` is a constant identifier name, NOT a keyword token.
 
-- as the first identifier character;
-- inside an identifier.
+Example:
+
+```ars
+#if
+#true
+#return
+```
+
+must lex as:
+
+```text
+CONSTANT_IDENT("if")
+CONSTANT_IDENT("true")
+CONSTANT_IDENT("return")
+```
+
+provided the current ARS 0.0.1 specification permits keyword-shaped constant names.
+
+IMPORTANT:
+
+If the current specification explicitly forbids reserved keywords as constant names, do not silently decide otherwise.
+
+In that case, report the ambiguity/constraint rather than inventing validation semantics.
+
+Prefer keeping lexical recognition separate from semantic validation.
+
+The lexer should generally recognize the lexical shape; later validation may reject reserved names if required.
+
+---
+
+# Identifier continuation
+
+Digits are permitted after the first identifier character.
 
 Examples:
 
 ```ars
-_private
-db_primary
-node_1
-_
+#node1
+#http2
+#server123
 ```
 
-must be recognized as identifiers.
+must each produce one CONSTANT_IDENT token.
+
+---
+
+# Invalid forms
+
+A `#` not followed by a valid identifier start must NOT be silently accepted.
+
+Examples:
+
+```text
+#
+#1
+#-
+#?
+```
+
+must raise the current lexer-level error or a small specialized lexer error if this improves diagnostics without expanding scope.
+
+Do not silently skip the `#`.
+
+Do not emit an empty CONSTANT_IDENT.
+
+Do not implement numbers just to support `#1`.
+
+---
+
+# Whitespace after
+
+Whitespace is NOT allowed between `#` and the identifier.
+
+Therefore:
+
+```text
+# timeout
+```
+
+must NOT be treated as:
+
+```text
+CONSTANT_IDENT("timeout")
+```
+
+The `#` must be directly attached to the name.
+
+Until a broader diagnostic system exists, raising `LexerError` is acceptable.
 
 ---
 
 # Comments interaction
 
-Existing comment behavior must remain unchanged.
+Existing comments must continue working.
 
 Example:
 
 ```ars
-server -- target server
+#timeout -- default timeout
 ```
 
-must tokenize conceptually as:
+must produce conceptually:
 
 ```text
-IDENT("server")
+CONSTANT_IDENT("timeout")
+EOF
+```
+
+or:
+
+```text
+CONSTANT_IDENT("timeout")
 NEWLINE
 EOF
 ```
 
-when a newline follows the comment.
+when a physical newline exists.
 
 Example:
 
 ```ars
-server--comment
+#timeout--comment
 ```
 
-must tokenize as:
+must recognize:
 
 ```text
-IDENT("server")
+CONSTANT_IDENT("timeout")
+```
+
+then begin the comment at `--`.
+
+---
+
+# Newline interaction
+
+Example:
+
+```text
+"#timeout\n#servers"
+```
+
+must produce:
+
+```text
+CONSTANT_IDENT("timeout")
+NEWLINE
+CONSTANT_IDENT("servers")
 EOF
 ```
 
-because once `server` ends, `--` starts a comment.
-
-Do not require whitespace before a comment marker.
+with correct source positions.
 
 ---
 
 # Position tracking
 
-Each identifier/keyword token must record the position of its FIRST character.
+The token position is the location of `#`.
 
 Example:
 
 ```text
-"   server"
+"   #timeout"
 ```
 
-must emit an identifier starting at:
+must emit:
+
+```text
+CONSTANT_IDENT("timeout")
+```
+
+at:
 
 ```text
 line 1
@@ -435,76 +399,73 @@ column 4
 Example:
 
 ```text
-"\n  timeout"
+"\n  #servers"
 ```
 
 must emit:
 
 ```text
-NEWLINE at line 1 column 1
-IDENT("timeout") at line 2 column 3
+NEWLINE
+CONSTANT_IDENT("servers")
+EOF
 ```
 
-EOF position must remain correct.
+with constant position:
+
+```text
+line 2
+column 3
+```
 
 ---
 
 # Recommended implementation shape
 
-A small helper such as:
+A helper such as:
 
 ```python
-def _consume_identifier(self) -> Token:
+def _consume_constant_identifier(self) -> Token:
     ...
 ```
 
 is appropriate.
 
-Small character predicates are also acceptable, for example:
+Reuse the existing identifier character rules where possible.
 
-```python
-_is_identifier_start(...)
-_is_identifier_part(...)
+Do NOT duplicate identifier syntax logic unnecessarily.
+
+For example, if the lexer already has:
+
+```text
+_is_identifier_start
+_is_identifier_part
 ```
 
-Avoid creating a generic scanner framework.
+reuse them.
 
-The lexer should remain easy to read.
+Avoid creating parallel incompatible identifier scanners.
 
 ---
 
-# Longest-match principle
+# Lexing priority
 
-For identifiers, scan the entire valid identifier before keyword classification.
-
-Example:
-
-```ars
-ifelse
-```
-
-must be:
+When the current character is:
 
 ```text
-IDENT("ifelse")
+#
 ```
 
-NOT:
+the lexer should attempt to scan a constant identifier.
+
+Conceptually:
 
 ```text
-IF
-ELSE
+"#" + valid identifier
+        ↓
+CONSTANT_IDENT
 ```
 
-Likewise:
-
-```ars
-return_value
-```
-
-must be one identifier.
-
-Keyword recognition happens only after the complete word has been scanned.
+No standalone `#` token exists.
 
 ---
 
@@ -512,23 +473,25 @@ Keyword recognition happens only after the complete word has been scanned.
 
 Do NOT implement:
 
-- `#constant`;
-- `CONSTANT_IDENT` scanning;
-- `.flag`;
-- member access;
-- `DOT`;
+- colon tokenization;
+- assignment semantics;
+- constant immutability;
+- symbol tables;
+- parser constant nodes;
 - numbers;
 - floats;
 - durations;
 - percentages;
 - strings;
-- f-strings;
+- lists;
+- dictionaries;
 - punctuation;
-- `:`;
 - arithmetic operators;
 - comparison operators;
 - ranges;
 - `??`;
+- `.flags`;
+- member access;
 - INDENT;
 - DEDENT;
 - parser;
@@ -538,10 +501,9 @@ Do NOT implement:
 - runtime;
 - WARN;
 - networking;
-- concurrency;
-- declarative resources.
+- concurrency.
 
-Do not begin the next milestone.
+Do not start the next milestone.
 
 ---
 
@@ -556,78 +518,116 @@ tests/lexer/
 Prefer a dedicated file such as:
 
 ```text
-tests/lexer/test_identifiers.py
+tests/lexer/test_constant_identifiers.py
 ```
-
-or another clear structure consistent with the project.
 
 At minimum cover the following.
 
 ---
 
-## Basic identifier
+## Basic constant
 
 Source:
 
 ```text
-"server"
+"#timeout"
 ```
 
 Expected:
 
 ```text
-IDENT("server")
+CONSTANT_IDENT("timeout")
 EOF
 ```
 
 ---
 
-## Identifier with digits
+## Leading whitespace
 
 Source:
 
 ```text
-"node123"
+"   #timeout"
+```
+
+Verify:
+
+```text
+CONSTANT_IDENT("timeout")
+```
+
+starts at:
+
+```text
+line 1
+column 4
+```
+
+---
+
+## Underscore
+
+Sources:
+
+```text
+"#_private"
+"#default_timeout"
+"#_"
+```
+
+must form valid CONSTANT_IDENT tokens.
+
+---
+
+## Digits after first character
+
+Sources:
+
+```text
+"#node1"
+"#server123"
+"#http2"
+```
+
+must form one CONSTANT_IDENT each.
+
+---
+
+## Multiple constants
+
+Source:
+
+```text
+"#timeout #servers #host"
 ```
 
 Expected:
 
 ```text
-IDENT("node123")
+CONSTANT_IDENT("timeout")
+CONSTANT_IDENT("servers")
+CONSTANT_IDENT("host")
 EOF
 ```
 
----
-
-## Identifier with underscore
-
-Sources such as:
-
-```text
-"_private"
-"db_primary"
-"node_1"
-"_"
-```
-
-must each form one IDENT token.
+Verify token positions.
 
 ---
 
-## Multiple identifiers
+## Constant followed by newline
 
 Source:
 
 ```text
-"server timeout host"
+"#timeout\n#servers"
 ```
 
 Expected:
 
 ```text
-IDENT("server")
-IDENT("timeout")
-IDENT("host")
+CONSTANT_IDENT("timeout")
+NEWLINE
+CONSTANT_IDENT("servers")
 EOF
 ```
 
@@ -635,177 +635,139 @@ Verify positions.
 
 ---
 
-## Identifier and newline
+## Constant and normal identifier
 
 Source:
 
 ```text
-"server\ntimeout"
+"#timeout timeout"
 ```
 
 Expected:
 
 ```text
-IDENT("server")
-NEWLINE
+CONSTANT_IDENT("timeout")
 IDENT("timeout")
 EOF
 ```
 
-Verify all source locations.
-
 ---
 
-## Structural keywords
-
-Test every entry already present in:
-
-```text
-KEYWORDS
-```
-
-The lexer must emit the corresponding dedicated token type.
-
-Do not duplicate a hard-coded second keyword list in tests if the existing `KEYWORDS` mapping can be used safely.
-
----
-
-## Boolean literals
+## Comment after constant
 
 Source:
 
 ```text
-"true false"
-```
-
-Expected token values:
-
-```text
-TRUE(True)
-FALSE(False)
-EOF
-```
-
----
-
-## Null literal
-
-Source:
-
-```text
-"null"
+"#timeout -- comment\n"
 ```
 
 Expected:
 
 ```text
-NULL(None)
-EOF
-```
-
----
-
-## Keyword case sensitivity
-
-Source:
-
-```text
-"func Func FUNC true True TRUE"
-```
-
-Expected conceptually:
-
-```text
-FUNC("func")
-IDENT("Func")
-IDENT("FUNC")
-TRUE(True)
-IDENT("True")
-IDENT("TRUE")
-EOF
-```
-
----
-
-## Keyword prefix is not keyword
-
-Source:
-
-```text
-"ifelse return_value formatter"
-```
-
-Expected:
-
-```text
-IDENT("ifelse")
-IDENT("return_value")
-IDENT("formatter")
-EOF
-```
-
----
-
-## Comments after identifiers
-
-Source:
-
-```text
-"server -- comment\n"
-```
-
-Expected:
-
-```text
-IDENT("server")
+CONSTANT_IDENT("timeout")
 NEWLINE
 EOF
 ```
 
 ---
 
-## Comment without separating whitespace
+## Comment without whitespace
 
 Source:
 
 ```text
-"server--comment"
+"#timeout--comment"
 ```
 
 Expected:
 
 ```text
-IDENT("server")
+CONSTANT_IDENT("timeout")
 EOF
 ```
 
 ---
 
-## Unsupported numeric start remains unsupported
+## Invalid bare hash
 
 Source:
 
 ```text
-"123"
+"#"
 ```
 
-must NOT be silently interpreted as an identifier.
+must raise lexer-level failure.
 
-Until numeric literals are implemented, it should continue to raise the current lexer-level unsupported-input error.
+Do not emit:
+
+```text
+CONSTANT_IDENT("")
+```
 
 ---
 
-## Regression
+## Invalid numeric start
 
-Run the complete existing test suite.
+Source:
 
-All previous:
+```text
+"#123"
+```
 
-- token-model;
-- lexer-foundation;
-- comment
+must not become a constant identifier.
 
-tests must continue to pass.
+Numeric literals are outside this milestone.
+
+---
+
+## Whitespace between # and identifier
+
+Source:
+
+```text
+"# timeout"
+```
+
+must not become:
+
+```text
+CONSTANT_IDENT("timeout")
+```
+
+It should fail lexically under current behavior.
+
+---
+
+## Keyword-shaped name
+
+Test at least:
+
+```text
+"#if"
+"#true"
+```
+
+If the specification has no explicit lexical prohibition, they should remain lexical CONSTANT_IDENT values rather than becoming IF/TRUE tokens.
+
+If the specification explicitly forbids them, report that fact and follow the documented rule.
+
+Do not invent parser/validator behavior.
+
+---
+
+## Regression tests
+
+Run the entire existing test suite.
+
+All previous tests for:
+
+- tokens;
+- lexer foundation;
+- comments;
+- identifiers;
+- keywords;
+
+must continue to pass.
 
 ---
 
@@ -813,20 +775,18 @@ tests must continue to pass.
 
 The task is complete when:
 
-1. Ordinary identifiers are recognized.
-2. Identifier values preserve exact spelling.
-3. Identifier positions are correct.
-4. Digits work after the first character.
-5. Underscores work correctly.
-6. Existing keywords emit dedicated token types.
-7. `true`, `false`, and `null` have correct literal values.
-8. Keywords remain case-sensitive.
-9. Keyword prefixes remain ordinary identifiers.
-10. Existing comment behavior still works.
-11. Numeric literals are NOT implemented.
-12. Existing tests pass.
-13. New tests pass.
-14. No next-stage lexer functionality was implemented.
+1. `#name` produces one CONSTANT_IDENT.
+2. `#` is excluded from token value.
+3. Token position points to `#`.
+4. Identifier syntax is reused consistently.
+5. Digits after the first character work.
+6. Invalid bare `#` is rejected.
+7. Whitespace after `#` is rejected.
+8. Existing comments still work.
+9. Existing identifiers/keywords still work.
+10. No assignment/parser/runtime semantics were implemented.
+11. Entire test suite passes.
+12. No next milestone was implemented.
 
 ---
 
@@ -848,14 +808,14 @@ Exact command and result.
 
 ## Decisions
 
-Only decisions authorized by the specification/task.
+Only decisions already authorized.
 
 ## Ambiguities
 
-Any language-design ambiguity discovered.
+Any language-design ambiguity found.
 
 ## Next milestone
 
-`Lexer: constant identifiers`
+`Lexer: numeric literals`
 
 Do not implement it.

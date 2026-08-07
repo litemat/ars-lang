@@ -40,6 +40,8 @@ class Lexer:
                 character == "\r" and self._peek(1) == "\n"
             ):
                 tokens.append(self._consume_newline())
+            elif character == "#":
+                tokens.append(self._consume_constant_identifier())
             elif self._is_identifier_start(character):
                 tokens.append(self._consume_identifier())
             else:
@@ -91,15 +93,9 @@ class Lexer:
             self._advance()
 
     def _consume_identifier(self) -> Token:
-        start_index = self._index
         line = self._line
         column = self._column
-
-        self._advance()
-        while self._is_identifier_part(self._peek()):
-            self._advance()
-
-        text = self._source[start_index : self._index]
+        text = self._consume_identifier_text()
         token_type = keyword_type(text) or TokenType.IDENT
 
         if token_type is TokenType.TRUE:
@@ -112,6 +108,26 @@ class Lexer:
             value = text
 
         return Token(token_type, value, line, column)
+
+    def _consume_constant_identifier(self) -> Token:
+        line = self._line
+        column = self._column
+
+        if not self._is_identifier_start(self._peek(1)):
+            raise LexerError("#", line, column)
+
+        self._advance()
+        text = self._consume_identifier_text()
+        return Token(TokenType.CONSTANT_IDENT, text, line, column)
+
+    def _consume_identifier_text(self) -> str:
+        start_index = self._index
+
+        self._advance()
+        while self._is_identifier_part(self._peek()):
+            self._advance()
+
+        return self._source[start_index : self._index]
 
     @staticmethod
     def _is_identifier_start(character: str | None) -> bool:
