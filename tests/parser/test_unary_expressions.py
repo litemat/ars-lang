@@ -287,21 +287,6 @@ def test_other_arithmetic_operators_are_not_prefix_operators(
     ("source", "expected", "remaining_type"),
     [
         (
-            "1 + 2",
-            NumberLiteral(line=1, column=1, value=1),
-            TokenType.PLUS,
-        ),
-        (
-            "-1 + 2",
-            UnaryExpression(
-                line=1,
-                column=1,
-                operator=UnaryOperator.MINUS,
-                operand=NumberLiteral(line=1, column=2, value=1),
-            ),
-            TokenType.PLUS,
-        ),
-        (
             "-1..10",
             UnaryExpression(
                 line=1,
@@ -335,7 +320,7 @@ def test_other_arithmetic_operators_are_not_prefix_operators(
 )
 def test_future_infix_and_postfix_syntax_remains_unconsumed(
     source: str,
-    expected: NumberLiteral | UnaryExpression,
+    expected: UnaryExpression,
     remaining_type: TokenType,
 ) -> None:
     parser = parser_for(source)

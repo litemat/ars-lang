@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 
 from ars.ast import (
+    BinaryExpression,
+    BinaryOperator,
     BooleanLiteral,
     DurationLiteral,
     Expression,
@@ -22,6 +24,13 @@ _UNARY_OPERATORS = {
     TokenType.PLUS: UnaryOperator.PLUS,
     TokenType.MINUS: UnaryOperator.MINUS,
     TokenType.NOT: UnaryOperator.NOT,
+}
+_ARITHMETIC_INFIX = {
+    TokenType.PLUS: (BinaryOperator.ADD, 10),
+    TokenType.MINUS: (BinaryOperator.SUBTRACT, 10),
+    TokenType.STAR: (BinaryOperator.MULTIPLY, 20),
+    TokenType.SLASH: (BinaryOperator.DIVIDE, 20),
+    TokenType.MOD: (BinaryOperator.MODULO, 20),
 }
 
 
@@ -166,9 +175,30 @@ class Parser:
         return expression
 
     def parse_expression(self, min_binding_power: int = 0) -> Expression:
-        """Parse one expression through the current Pratt prefix stage."""
+        """Parse one expression using the implemented Pratt operators."""
 
-        return self._parse_prefix()
+        left = self._parse_prefix()
+
+        while True:
+            infix = _ARITHMETIC_INFIX.get(self.current().type)
+            if infix is None:
+                break
+
+            operator, left_binding_power = infix
+            if left_binding_power < min_binding_power:
+                break
+
+            self.advance()
+            right = self.parse_expression(left_binding_power + 1)
+            left = BinaryExpression(
+                line=left.line,
+                column=left.column,
+                left=left,
+                operator=operator,
+                right=right,
+            )
+
+        return left
 
     def _parse_prefix(self) -> Expression:
         operator_token = self.current()

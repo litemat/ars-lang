@@ -85,7 +85,7 @@ def test_nested_grouping_recurses_and_preserves_inner_position(
     assert parser.is_at_end() is True
 
 
-def test_minimum_binding_power_is_an_available_noop_foundation() -> None:
+def test_minimum_binding_power_does_not_change_primary_parsing() -> None:
     parser = parser_for("10")
 
     assert parser.parse_expression(min_binding_power=100) == NumberLiteral(
@@ -172,11 +172,6 @@ def test_unexpected_closing_parenthesis_is_not_an_expression() -> None:
     ("source", "expected", "remaining_type"),
     [
         (
-            "1 + 2",
-            NumberLiteral(line=1, column=1, value=1),
-            TokenType.PLUS,
-        ),
-        (
             "1..10",
             NumberLiteral(line=1, column=1, value=1),
             TokenType.RANGE,
@@ -210,7 +205,6 @@ def test_future_infix_and_postfix_syntax_remains_unconsumed(
 @pytest.mark.parametrize(
     ("source", "actual"),
     [
-        ("(1 + 2)", TokenType.PLUS),
         ("(1..10)", TokenType.RANGE),
         ("(value ?? fallback)", TokenType.NULL_COALESCE),
     ],

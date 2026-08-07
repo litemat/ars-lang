@@ -38,6 +38,25 @@ class UnaryExpression(Expression):
     operand: Expression
 
 
+class BinaryOperator(Enum):
+    """Operators supported by ARS arithmetic binary expressions."""
+
+    ADD = "+"
+    SUBTRACT = "-"
+    MULTIPLY = "*"
+    DIVIDE = "/"
+    MODULO = "%"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BinaryExpression(Expression):
+    """An ARS arithmetic operation with unevaluated operands."""
+
+    left: Expression
+    operator: BinaryOperator
+    right: Expression
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Program(Node):
     """Root AST node containing top-level statements in source order."""

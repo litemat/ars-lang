@@ -1,35 +1,53 @@
-# TASK 019 — Parser: unary expressions
+# TASK 020 — Parser: arithmetic binary expressions and precedence
 
 ## Goal
 
-Implement ARS unary expressions.
+Implement arithmetic binary expressions in the ARS Pratt expression parser.
 
-This milestone adds parsing and AST representation for:
-
-```ars
--10
-+10
-not ready
-```
-
-and recursive/nested forms such as:
+This milestone adds AST and parser support for binary:
 
 ```ars
-- -10
-not not ready
--(10)
-not (ready)
-```
-
-Supported unary operators for this milestone:
-
-```text
 +
 -
-not
+*
+/
+%
 ```
 
-Do NOT implement binary arithmetic, comparisons, logical infix operators, ranges, null coalescing, calls, member access, statements, Program parsing, validation, or evaluation.
+Examples:
+
+```ars
+1 + 2
+10 - 3
+2 * 5
+10 / 2
+10 % 3
+```
+
+and correct precedence/associativity:
+
+```ars
+1 + 2 * 3
+(1 + 2) * 3
+10 - 3 - 2
+-2 * 4 + 1
+```
+
+Do NOT implement:
+
+- comparison operators;
+- equality;
+- logical `and` / `or`;
+- `is`;
+- `in`;
+- ranges;
+- null coalescing;
+- calls;
+- member access;
+- indexing;
+- statements;
+- Program parsing;
+- evaluation.
 
 ---
 
@@ -40,15 +58,16 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- unary/expression/precedence sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- arithmetic/expression/precedence sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
 - relevant current parts of `docs/grammar/GRAMMAR.md`
 - `ars/tokens.py`
 - `ars/ast.py`
 - `ars/parser.py`
 - AST foundation tests
-- parser cursor tests
+- unary-expression tests
+- grouping tests
 - primary-expression tests
-- grouping/Pratt foundation tests
+- parser cursor tests
 
 Current target remains:
 
@@ -56,39 +75,25 @@ Current target remains:
 ARS 0.0.1
 ```
 
-Do not implement ARS 0.0.2 or ARS 0.0.3 behavior.
+Do not implement later-version features.
 
 ---
 
-# Existing expression parser
+# Existing expression support
 
-The Parser currently supports:
+The parser currently supports:
 
 ```text
 primary expressions
-+
-parenthesized grouping
+grouping
+unary + / - / not
 ```
 
-through an expression entry point conceptually equivalent to:
+through a Pratt-style entry point conceptually equivalent to:
 
 ```python
 parse_expression(min_binding_power: int = 0) -> Expression
 ```
-
-Current primary AST nodes include:
-
-```text
-Identifier
-NumberLiteral
-StringLiteral
-BooleanLiteral
-NullLiteral
-DurationLiteral
-PercentageLiteral
-```
-
-Grouping is syntax-only and returns the inner expression node directly.
 
 Preserve all existing behavior.
 
@@ -99,8 +104,8 @@ Preserve all existing behavior.
 Add:
 
 ```text
-UnaryOperator
-UnaryExpression
+BinaryOperator
+BinaryExpression
 ```
 
 to:
@@ -109,87 +114,98 @@ to:
 ars/ast.py
 ```
 
-Do not add any binary-expression AST types yet.
+Do not add comparison/logical/range-specific AST nodes yet.
 
 ---
 
-# UnaryOperator
+# BinaryOperator
 
-Create an ARS-owned operator representation.
+Create an ARS-owned binary operator representation.
 
 Preferred conceptual form:
 
 ```python
-class UnaryOperator(Enum):
-    PLUS = "+"
-    MINUS = "-"
-    NOT = "not"
+class BinaryOperator(Enum):
+    ADD = "+"
+    SUBTRACT = "-"
+    MULTIPLY = "*"
+    DIVIDE = "/"
+    MODULO = "%"
 ```
 
-Using `StrEnum` is also acceptable if it cleanly matches the project's Python version and conventions.
+Names may vary slightly if existing project conventions suggest better names.
 
-The important architectural requirement is:
+The important requirement is that the AST owns the semantic operator representation.
 
-```text
-AST must NOT depend on lexer TokenType for operator semantics.
-```
-
-Do NOT represent AST operators as:
+Do NOT store:
 
 ```python
-TokenType.MINUS
 TokenType.PLUS
-TokenType.NOT
+TokenType.MINUS
+TokenType.STAR
+TokenType.SLASH
+TokenType.MOD
 ```
 
-Do NOT store the original Token object as the operator.
+inside BinaryExpression.
 
-Do NOT use Python callables such as:
+Do NOT store lexer Token objects.
+
+Do NOT store Python runtime callables such as:
 
 ```python
-operator.neg
-operator.pos
-operator.not_
+operator.add
+operator.sub
+operator.mul
 ```
 
-ARS owns its own operator semantics.
+Parser must translate lexical TokenType into ARS BinaryOperator.
 
 ---
 
-# Why AST operators are independent
+# Separation from UnaryOperator
 
-The architecture remains:
+Do NOT reuse UnaryOperator for binary operations.
+
+Even though these source symbols overlap:
 
 ```text
-TokenType.MINUS
-        ↓ parser translation
++
+-
+```
+
+they represent distinct syntactic roles.
+
+Example:
+
+```ars
+-10 + 20
+```
+
+must contain:
+
+```text
 UnaryOperator.MINUS
-        ↓ future interpreter
-ARS unary-minus semantics
 ```
 
-This keeps layers separated:
+for the prefix operator and:
 
 ```text
-Lexer tokens
-    ↓
-Parser
-    ↓
-ARS AST
-    ↓
-Interpreter
+BinaryOperator.ADD
 ```
 
-Do not leak lexer or Python-runtime implementation details into the AST.
+for the infix operator.
+
+Keep unary and binary operator enums/types separate.
 
 ---
 
-# UnaryExpression
+# BinaryExpression
 
 Create:
 
 ```text
-UnaryExpression
+BinaryExpression
 ```
 
 deriving from:
@@ -203,209 +219,139 @@ Required conceptual fields:
 ```python
 line: int
 column: int
-operator: UnaryOperator
-operand: Expression
+left: Expression
+operator: BinaryOperator
+right: Expression
 ```
 
 Example:
 
 ```ars
--10
+1 + 2
 ```
 
 becomes conceptually:
 
+```text
+BinaryExpression(ADD)
+├── NumberLiteral(1)
+└── NumberLiteral(2)
+```
+
+---
+
+# BinaryExpression source position
+
+The BinaryExpression begins where its left expression begins.
+
+For:
+
+```ars
+1 + 2
+```
+
+BinaryExpression starts at column 1.
+
+For:
+
+```ars
+-1 + 2
+```
+
+BinaryExpression also starts at column 1 because its left expression begins with unary `-`.
+
+Conceptually:
+
 ```python
-UnaryExpression(
-    line=1,
-    column=1,
-    operator=UnaryOperator.MINUS,
-    operand=NumberLiteral(
-        line=1,
-        column=2,
-        value=10,
-    ),
+BinaryExpression(
+    line=left.line,
+    column=left.column,
+    ...
 )
 ```
 
+Do not use the operator token position as the whole BinaryExpression position.
+
+The operator token does not need to survive inside the AST.
+
 ---
 
-# UnaryExpression source position
+# AST immutability
 
-The UnaryExpression begins at the unary operator.
+Preserve current AST design.
 
-Example:
+BinaryExpression should remain an immutable AST value object if existing AST nodes are immutable.
+
+Do not add mutation APIs or evaluation behavior.
+
+---
+
+# No evaluation
+
+Do NOT implement:
+
+```text
+1 + 2 → 3
+```
+
+during parsing.
+
+Parser produces syntax trees only.
+
+The future interpreter owns arithmetic semantics.
+
+Examples such as:
 
 ```ars
--10
+"hello" - false
 ```
 
-positions:
+may parse syntactically if the grammar allows expressions in those positions.
 
-```text
-MINUS      column 1
-NUMBER     column 2
-```
-
-Therefore:
-
-```text
-UnaryExpression.line   = 1
-UnaryExpression.column = 1
-
-operand.line           = 1
-operand.column         = 2
-```
-
-Do not use the operand position as the UnaryExpression position.
-
----
-
-# Immutability
-
-Preserve the established AST value-object design.
-
-UnaryExpression and UnaryOperator must not introduce mutable AST state.
-
-If existing AST nodes are frozen dataclasses, UnaryExpression should follow that convention.
-
-Do not add setter APIs.
-
----
-
-# No evaluation behavior
-
-Do NOT add:
-
-```python
-UnaryExpression.evaluate()
-UnaryExpression.execute()
-UnaryOperator.apply()
-```
-
-The AST remains passive syntax data.
-
-The interpreter will define semantics later.
+Do not type-check operands.
 
 ---
 
 # Required parser mapping
 
-Parser token → AST operator mapping:
+Implement token translation:
 
 ```text
 PLUS
     ↓
-UnaryOperator.PLUS
+BinaryOperator.ADD
 
 MINUS
     ↓
-UnaryOperator.MINUS
+BinaryOperator.SUBTRACT
 
-NOT
+STAR
     ↓
-UnaryOperator.NOT
+BinaryOperator.MULTIPLY
+
+SLASH
+    ↓
+BinaryOperator.DIVIDE
+
+MOD
+    ↓
+BinaryOperator.MODULO
 ```
 
-Do not treat other tokens as unary operators.
+Do not include any other token types in the binary arithmetic operator table.
 
 ---
 
-# Prefix parsing
+# Pratt infix loop
 
-Extend the prefix stage created during TASK 018.
-
-Conceptually:
+Extend the expression parser from:
 
 ```text
-parse_expression
-       ↓
 parse prefix
-       ├── PLUS  → unary
-       ├── MINUS → unary
-       ├── NOT   → unary
-       ├── LPAREN → grouping
-       └── primary
+return expression
 ```
 
-Do not duplicate primary/grouping parsing.
-
----
-
-# Unary operand
-
-After consuming a unary operator, parse another expression at unary-prefix precedence.
-
-Conceptually:
-
-```text
-consume unary operator
-        ↓
-parse operand
-        ↓
-build UnaryExpression
-```
-
-The implementation should support recursive unary expressions naturally.
-
----
-
-# Prefix binding power
-
-TASK 018 introduced the Pratt-style signature:
-
-```python
-parse_expression(min_binding_power=0)
-```
-
-Unary expressions should now establish a parser-internal prefix binding power.
-
-A small internal constant is appropriate, conceptually:
-
-```python
-_PREFIX_BINDING_POWER = ...
-```
-
-It should represent that unary prefix operators bind more tightly than the binary operators that will be added in later milestones.
-
-The exact numeric value is an implementation detail.
-
-For example, a high value such as:
-
-```text
-100
-```
-
-is acceptable.
-
-Do NOT create the complete future precedence table yet.
-
-Do NOT assign binding powers to:
-
-```text
-+
--
-*
-/
-%
-=
-<
->
-and
-or
-..
-??
-```
-
-in their binary roles.
-
-Only establish what unary parsing needs now.
-
----
-
-# Important future Pratt behavior
-
-The design should be extendable toward:
+to the initial real Pratt shape:
 
 ```text
 parse_expression(min_bp)
@@ -414,544 +360,578 @@ parse prefix
     ↓
 left
     ↓
-future infix/postfix loop
+while current token is supported infix operator
+      and binding power allows it:
+
+        consume operator
+        parse right expression
+        build BinaryExpression
+        assign as new left
+
+    ↓
+return left
 ```
 
-Eventually something such as:
+Keep this implementation focused and readable.
 
-```ars
--2 * 3
-```
-
-must naturally mean an expression whose unary minus binds to `2` before multiplication.
-
-But binary multiplication parsing is NOT part of TASK 019.
-
-For now:
-
-```ars
--2 * 3
-```
-
-must parse only the unary `-2` expression and leave STAR current.
+Do not build a general operator framework beyond what these five arithmetic operators require.
 
 ---
 
-# Unary plus
+# Precedence
 
-Source:
-
-```ars
-+10
-```
-
-must become:
+Required arithmetic precedence:
 
 ```text
-UnaryExpression
-operator = PLUS
-operand = NumberLiteral(10)
+higher:
+    * / %
+
+lower:
+    + -
 ```
 
-Do NOT collapse it to NumberLiteral(10) in the parser.
+Therefore:
 
-Even if unary plus later has no observable value effect, it is still explicit ARS syntax and should survive in AST.
+```ars
+1 + 2 * 3
+```
+
+must parse as:
+
+```text
+ADD
+├── 1
+└── MULTIPLY
+    ├── 2
+    └── 3
+```
+
+NOT:
+
+```text
+MULTIPLY
+├── ADD
+│   ├── 1
+│   └── 2
+└── 3
+```
 
 ---
 
-# Unary minus
+# Binding powers
 
-Source:
+Use Pratt binding powers internally.
 
-```ars
--10
-```
+Exact numeric values are implementation details.
 
-must become:
+Conceptually something equivalent to:
 
 ```text
-UnaryExpression(
-    MINUS,
-    NumberLiteral(10)
-)
++ -     lower binding power
+* / %   higher binding power
 ```
 
-Do NOT create:
+For example:
 
 ```text
-NumberLiteral(-10)
++ -     10
+* / %   20
 ```
 
-Negative values are not lexer literals.
+is acceptable.
 
-The lexer correctly emits:
-
-```text
-MINUS
-NUMBER(10)
-```
-
-The AST must preserve that syntax distinction.
+Do not expose these numbers through public AST APIs.
 
 ---
 
-# Logical NOT
+# Associativity
 
-ARS uses keyword:
+All arithmetic binary operators in this milestone are LEFT-associative.
 
-```ars
-not
-```
-
-for logical negation.
-
-Example:
+Therefore:
 
 ```ars
-not ready
+10 - 3 - 2
 ```
 
-must become:
+must parse as:
 
 ```text
-UnaryExpression(
-    operator = NOT,
-    operand = Identifier("ready")
-)
+SUBTRACT
+├── SUBTRACT
+│   ├── 10
+│   └── 3
+└── 2
 ```
 
-Do NOT add symbolic:
+Equivalent meaning:
 
 ```text
-!
+(10 - 3) - 2
 ```
 
-logical negation.
-
-Bare `!` remains lexically unsupported.
-
----
-
-# Recursive unary expressions
-
-Unary operands may themselves begin with unary operators.
-
-Example:
-
-```ars
-not not ready
-```
-
-must produce conceptually:
+NOT:
 
 ```text
-UnaryExpression(NOT)
-└── UnaryExpression(NOT)
-    └── Identifier("ready")
+10 - (3 - 2)
 ```
 
 Likewise:
 
 ```ars
-+ -10
+20 / 5 / 2
 ```
 
-may produce:
-
-```text
-PLUS
-└── MINUS
-    └── NumberLiteral(10)
-```
-
-according to normal recursive prefix parsing.
+must associate left.
 
 ---
 
-# IMPORTANT: `--` is comment syntax
+# Pratt left-associative rule
 
-ARS line comments use:
+Choose left/right binding powers so that operators of equal precedence associate left.
+
+For example, a conventional Pratt strategy may use:
 
 ```text
---
+left_bp = precedence
+right_bp = precedence + 1
 ```
 
-and lexer longest-match gives comments priority over MINUS.
+or another equivalent formulation.
 
-Therefore source:
+Use one consistent implementation.
 
-```ars
---10
-```
+Document the chosen convention briefly in code only if needed for readability.
 
-is NOT double unary minus.
-
-It is a comment.
-
-Do not modify lexer behavior to make this a unary expression.
-
-If the user wants two minus operators, lexical separation is required, for example:
-
-```ars
-- -10
-```
-
-or grouping:
-
-```ars
--(-10)
-```
-
-This is an intentional consequence of existing ARS comment syntax.
-
-Add a regression test documenting this interaction.
+Do not hard-code special cases per expression.
 
 ---
 
-# `- -10`
+# Grouping overrides precedence
 
-Source:
-
-```ars
-- -10
-```
-
-tokens conceptually:
-
-```text
-MINUS
-MINUS
-NUMBER(10)
-EOF
-```
-
-must become nested unary expressions:
-
-```text
-MINUS
-└── MINUS
-    └── NumberLiteral(10)
-```
-
----
-
-# Grouped unary
-
-Existing grouping must work with unary expressions.
+Existing grouping must override normal arithmetic precedence.
 
 Example:
 
 ```ars
-(-10)
+(1 + 2) * 3
 ```
 
-must return:
+must parse as:
 
 ```text
-UnaryExpression(MINUS, NumberLiteral(10))
+MULTIPLY
+├── ADD
+│   ├── 1
+│   └── 2
+└── 3
 ```
 
 Grouping remains syntax-only.
 
-No GroupingExpression node is introduced.
+Do not add GroupingExpression.
 
 ---
 
-# Unary around grouping
+# Unary binds tighter than arithmetic binary
+
+Existing unary expressions must bind more tightly than the new arithmetic operators.
 
 Example:
 
 ```ars
--(10)
+-2 * 3
 ```
 
-must produce:
+must parse as:
+
+```text
+MULTIPLY
+├── UnaryExpression(MINUS)
+│   └── 2
+└── 3
+```
+
+NOT:
 
 ```text
 UnaryExpression(MINUS)
-└── NumberLiteral(10)
+└── MULTIPLY
+    ├── 2
+    └── 3
 ```
 
-The operand is the expression returned from grouping.
-
----
-
-# Nested grouping and unary
-
-These should work naturally:
+Likewise:
 
 ```ars
--((10))
-(((-10)))
-not (true)
-not ((ready))
+not ready + 1
 ```
 
-Do not add special-case parsing for these forms.
+should follow the established prefix-binding behavior.
 
-They should emerge from composition of existing grouping and new unary parsing.
+Do not type-check whether such expression combinations make semantic sense.
 
 ---
 
-# Source positions with grouping
+# Unary on the right side
 
 Example:
 
 ```ars
--(10)
+1 + -2
 ```
 
-positions conceptually:
+must parse as:
 
 ```text
-MINUS      column 1
-LPAREN     column 2
-NUMBER     column 3
-RPAREN     column 5
+ADD
+├── 1
+└── UnaryExpression(MINUS)
+    └── 2
 ```
 
-Result:
-
-```text
-UnaryExpression column 1
-NumberLiteral   column 3
-```
-
-Grouping does not rewrite child positions.
-
----
-
-# Operand may be any currently parseable expression
-
-Parser syntax should allow:
+Likewise:
 
 ```ars
--"hello"
-not 10
-+3s
--92.5%
+1 * +2
 ```
 
-because type validity is NOT parser responsibility.
-
-Do not reject such combinations in Parser merely because future runtime semantics may not support them.
-
-Later validation/interpreter stages decide whether an operator is valid for an operand type.
-
-Parser answers only:
-
-```text
-Is this syntactically an expression?
-```
+must parse successfully.
 
 ---
 
-# Missing operand
+# Prefix/infix role distinction
 
-Source:
+PLUS and MINUS have both prefix and infix roles.
+
+Examples:
 
 ```ars
--
++1
 ```
 
-must fail.
-
-Process:
-
-```text
-consume MINUS
-current becomes EOF
-attempt operand expression
-ParserError at EOF
-```
-
-Do not:
-
-- return incomplete UnaryExpression;
-- return NullLiteral;
-- swallow the operator;
-- leak IndexError.
-
----
-
-# Missing operand before newline
-
-Source conceptually:
-
-```ars
--
-10
-```
-
-with a physical NEWLINE after `-` must fail when operand parsing encounters NEWLINE.
-
-Do NOT automatically continue unary expressions across statement NEWLINE.
-
-NEWLINE remains visible grammar.
-
----
-
-# Missing operand before RPAREN
-
-Source:
-
-```ars
-(-)
-```
-
-must fail when operand parsing sees RPAREN.
-
-No empty unary operand exists.
-
----
-
-# Failure rollback
-
-Once a valid unary operator has been recognized and consumed, parser rollback is NOT required if operand parsing fails.
-
-Example:
-
-```ars
--
-```
-
-may leave parser current at EOF after raising ParserError.
-
-Transactional backtracking remains out of scope.
-
----
-
-# Unsupported STAR prefix
-
-Source:
-
-```ars
-*10
-```
-
-must still fail at STAR.
-
-STAR is not a unary operator in ARS 0.0.1.
-
-Failure must not consume STAR when it is encountered as the initial unsupported prefix token.
-
----
-
-# Unsupported SLASH/MOD
-
-Do not invent:
-
-```text
-/expr
-%expr
-```
-
-unary semantics.
-
-They remain invalid expression starts.
-
----
-
-# Binary operators remain unimplemented
-
-Source:
+→ UnaryOperator.PLUS
 
 ```ars
 1 + 2
 ```
 
-must retain TASK 018 temporary behavior:
+→ BinaryOperator.ADD
 
-```text
-parse NumberLiteral(1)
-leave PLUS current
+```ars
+-1
 ```
 
-PLUS is only unary when it occurs in prefix position.
+→ UnaryOperator.MINUS
 
-Do NOT implement binary PLUS yet.
+```ars
+1 - 2
+```
+
+→ BinaryOperator.SUBTRACT
+
+Parser context decides which role applies.
+
+Do not make Lexer distinguish unary/binary operator tokens.
 
 ---
 
-# Prefix PLUS versus future binary PLUS
+# Arithmetic chains
 
-The same token:
-
-```text
-PLUS
-```
-
-will eventually have different parser roles depending on context.
-
-Examples:
+These must parse correctly:
 
 ```ars
-+10
+1 + 2 + 3
+1 * 2 * 3
+1 + 2 - 3
+8 / 2 * 4
+10 % 3 + 1
+1 + 2 * 3 - 4 / 2
 ```
 
-prefix:
+Do not evaluate them.
 
-```text
-UnaryOperator.PLUS
-```
-
-Future:
-
-```ars
-10 + 20
-```
-
-infix:
-
-```text
-BinaryOperator.ADD
-```
-
-Do not try to encode both roles into one AST operator type.
-
-TASK 019 only implements the unary role.
+Only AST structure matters.
 
 ---
 
-# Prefix MINUS versus future binary MINUS
+# Mixed precedence example
+
+Source:
+
+```ars
+1 + 2 * 3 - 4 / 2
+```
+
+should structurally correspond to:
+
+```text
+SUBTRACT
+├── ADD
+│   ├── 1
+│   └── MULTIPLY
+│       ├── 2
+│       └── 3
+└── DIVIDE
+    ├── 4
+    └── 2
+```
+
+Exact repr is not required.
+
+Test structural node relationships.
+
+---
+
+# Grouped mixed expression
+
+Example:
+
+```ars
+(1 + 2) * (3 - 4)
+```
+
+must work using existing grouping plus new binary arithmetic.
+
+---
+
+# Missing right operand
+
+Source:
+
+```ars
+1 +
+```
+
+must fail when parsing the right-hand expression at EOF.
+
+Raise ParserError.
+
+Do not return an incomplete BinaryExpression.
+
+---
+
+# Missing right operand before NEWLINE
+
+Physical source:
+
+```ars
+1 +
+2
+```
+
+must fail at NEWLINE.
+
+Do NOT automatically continue an arithmetic expression across a physical NEWLINE in this milestone.
+
+NEWLINE remains statement structure.
+
+Line continuation rules are not being added here.
+
+---
+
+# Missing right operand before RPAREN
+
+Example:
+
+```ars
+(1 +)
+```
+
+must fail at RPAREN while trying to parse the right operand.
+
+Do not silently treat the expression as `1`.
+
+---
+
+# Invalid operator sequence
+
+Source:
+
+```ars
+1 * / 2
+```
+
+must fail when right-side parsing encounters SLASH in prefix position.
+
+SLASH is not a unary operator.
+
+No parser recovery required.
+
+---
+
+# Consecutive plus/minus can be valid through unary syntax
+
+Because PLUS/MINUS are valid unary operators:
+
+```ars
+1 + +2
+1 + -2
+1 - -2
+```
+
+can parse successfully.
+
+However remember lexical comment interaction:
+
+```ars
+1--2
+```
+
+contains `--` and therefore the lexer treats the rest of that physical line as a comment.
+
+Do NOT change lexer comment semantics.
+
+To express subtraction of a negative value, use syntax that does not create `--`, for example:
+
+```ars
+1 - -2
+```
+
+with whitespace, or:
+
+```ars
+1 - (-2)
+```
+
+Add a regression test for this interaction if useful.
+
+---
+
+# `%` arithmetic versus percentage literal
+
+Lexer already distinguishes:
+
+```ars
+80%
+```
+
+as:
+
+```text
+PERCENTAGE("80%")
+```
+
+and:
+
+```ars
+80 % 3
+```
+
+as:
+
+```text
+NUMBER(80)
+MOD
+NUMBER(3)
+```
+
+Parser must preserve this distinction.
+
+Example:
+
+```ars
+80 % 3
+```
+
+→ BinaryExpression(MODULO)
+
+But:
+
+```ars
+80%
+```
+
+→ PercentageLiteral
+
+Do not change lexer behavior.
+
+---
+
+# Percentage operands
+
+Syntactically:
+
+```ars
+80% + 5%
+```
+
+may parse as a BinaryExpression because parser does not type-check.
+
+Whether percentage arithmetic is valid is future validation/runtime behavior.
+
+Do not reject it in Parser.
+
+---
+
+# Duration operands
 
 Likewise:
 
 ```ars
--10
+3s + 2s
 ```
 
-uses:
+can parse syntactically.
 
-```text
-UnaryOperator.MINUS
-```
+Do not implement duration arithmetic semantics.
 
-Future:
+---
+
+# String operands
+
+Parser may syntactically accept:
 
 ```ars
-10 - 5
+"a" + "b"
 ```
 
-will use a separate binary operator representation.
+No string concatenation semantics are implemented yet.
 
-Do not create BinaryOperator now.
-
----
-
-# NOT remains prefix-only
-
-Current ARS `not` is a unary keyword operator.
-
-Do not implement any infix use for NOT.
+Do not evaluate or validate.
 
 ---
 
-# `and`, `or`, `is`, `in`
+# Comparisons remain unsupported
 
-These tokens remain unsupported by TASK 019's expression infix layer.
+Do NOT add infix parsing for:
 
-Calling expression parser with:
+```text
+=
+!=
+<
+<=
+>
+>=
+```
+
+Source:
+
+```ars
+1 + 2 = 3
+```
+
+must parse the arithmetic left portion:
+
+```text
+1 + 2
+```
+
+and leave:
+
+```text
+EQ
+```
+
+current.
+
+This proves comparison parsing was not accidentally added.
+
+---
+
+# Logical operators remain unsupported
+
+Do NOT parse infix:
 
 ```text
 AND
@@ -960,236 +940,170 @@ IS
 IN
 ```
 
-as the initial token must still fail unless that token is valid through another already-defined construct.
+Example:
 
-Do not turn them into unary operators.
+```ars
+a + b and c
+```
+
+must parse arithmetic `a + b` and leave AND current.
+
+Prefix `not` remains supported from TASK 019.
 
 ---
 
-# Unary followed by unimplemented binary operator
+# Range remains unsupported
 
 Source:
 
 ```ars
--1 + 2
+1 + 2..10
 ```
 
-TASK 019 expected behavior:
+must parse arithmetic expression:
 
 ```text
-returned AST:
-UnaryExpression(
-    MINUS,
-    NumberLiteral(1)
-)
-
-current token:
-PLUS
+1 + 2
 ```
 
-Do not consume PLUS.
+and leave RANGE current.
+
+Do not assign RANGE a binding power yet.
 
 ---
 
-# Unary followed by RANGE
+# Null coalescing remains unsupported
 
 Source:
 
 ```ars
--1..10
+1 + 2 ?? fallback
 ```
 
-must currently parse:
+must leave NULL_COALESCE after parsing arithmetic.
+
+---
+
+# Calls/member access remain unsupported
+
+Do NOT add postfix processing.
+
+Example:
+
+```ars
+foo + bar()
+```
+
+current behavior may parse:
 
 ```text
-UnaryExpression(
-    MINUS,
-    NumberLiteral(1)
-)
+foo + bar
 ```
 
-and leave:
+and leave LPAREN current.
 
-```text
-RANGE
-```
-
-current.
-
-Do NOT construct a RangeExpression yet.
-
----
-
-# Unary with null coalescing
-
-Source:
-
-```ars
-not value ?? fallback
-```
-
-in this milestone parses the unary prefix expression available under current grammar and leaves NULL_COALESCE for the future infix stage.
-
-Do not implement null-coalescing precedence now.
-
-Avoid tests that attempt to lock down final semantic precedence between NOT and future infix operators beyond the prefix behavior required by this milestone.
-
----
-
-# Calls/member access remain unimplemented
-
-Source:
-
-```ars
--notify()
-```
-
-must not gain call support merely because unary parsing exists.
+Do not attempt to correct this by adding CallExpression early.
 
 Likewise:
 
 ```ars
-not response.ready
+foo + response.data
 ```
 
-must not gain member-access parsing yet.
+must not gain member-access parsing.
 
-Postfix expressions are a future milestone.
-
-Only parse functionality currently available through primary/grouping/unary.
+Postfix syntax belongs to a later milestone.
 
 ---
 
-# AST dependencies
+# Parser stops at unsupported infix token
 
-`ars/ast.py` must remain independent from:
+The Pratt loop should consume only operators registered for TASK 020.
+
+If current token is not an arithmetic binary operator, expression parsing stops and returns the expression parsed so far.
+
+This is important for future grammar composition.
+
+Do not treat every punctuation/operator token as a parser error automatically.
+
+---
+
+# Binary AST independence
+
+`BinaryExpression` and `BinaryOperator` must not depend on:
 
 ```text
-ars/lexer.py
+TokenType
+Lexer
 Parser
 runtime
 interpreter
 ```
 
-If importing TokenType into AST merely to represent operators seems convenient, do NOT do it.
-
-Translate TokenType → UnaryOperator inside Parser.
+Parser performs the translation.
 
 ---
 
-# Recommended AST shape
+# No general precedence registry
 
-Conceptually:
+Do not create a large future-facing table containing operators not implemented yet.
+
+A focused arithmetic mapping is appropriate:
+
+conceptually:
 
 ```python
-from enum import Enum
-
-class UnaryOperator(Enum):
-    PLUS = "+"
-    MINUS = "-"
-    NOT = "not"
-
-
-@dataclass(...)
-class UnaryExpression(Expression):
-    operator: UnaryOperator
-    operand: Expression
+_ARITHMETIC_INFIX = {
+    TokenType.PLUS: (...),
+    TokenType.MINUS: (...),
+    TokenType.STAR: (...),
+    TokenType.SLASH: (...),
+    TokenType.MOD: (...),
+}
 ```
 
-Adapt to existing dataclass conventions.
+This mapping belongs in Parser, not AST.
 
-Do not copy this verbatim if the existing AST style differs.
-
----
-
-# Recommended parser shape
-
-Conceptually:
-
-```python
-def _parse_prefix(self) -> Expression:
-    token = self.current()
-
-    if token.type in unary operators:
-        operator_token = self.advance()
-        operand = self.parse_expression(_PREFIX_BINDING_POWER)
-
-        return UnaryExpression(
-            line=operator_token.line,
-            column=operator_token.column,
-            operator=...,
-            operand=operand,
-        )
-
-    if token.type is TokenType.LPAREN:
-        return self._parse_grouping()
-
-    return self._parse_primary()
-```
-
-Exact structure may differ.
-
-Keep one clear TokenType → UnaryOperator translation.
-
----
-
-# No generic operator framework yet
-
-Do not create an elaborate framework covering all future operators.
-
-Do not add:
-
-```text
-Operator
-PrefixOperator
-InfixOperator
-PostfixOperator
-OperatorRegistry
-OperatorDefinition
-```
-
-unless already required by current architecture.
-
-A small unary enum and mapping are enough.
+Keep it local and explicit.
 
 ---
 
 # Tests
 
-Add focused tests.
+Add focused AST/parser tests.
 
-Preferred files:
+Preferred:
 
 ```text
-tests/ast/test_unary_expression.py
-tests/parser/test_unary_expressions.py
+tests/ast/test_binary_expression.py
+tests/parser/test_arithmetic_expressions.py
 ```
 
-A single well-organized parser file plus AST tests is also acceptable.
-
-Do not remove existing tests.
+Do not remove prior expression tests.
 
 ---
 
 # AST tests
 
-## UnaryOperator values
+## BinaryOperator members
 
-Verify the three operators exist:
+Verify:
 
 ```text
-PLUS
-MINUS
-NOT
+ADD
+SUBTRACT
+MULTIPLY
+DIVIDE
+MODULO
 ```
 
-with stable ARS representations.
+exist with intended ARS spelling.
 
 ---
 
-## UnaryExpression hierarchy
+## BinaryExpression hierarchy
 
-Verify UnaryExpression is:
+Verify BinaryExpression is:
 
 ```text
 Expression
@@ -1198,324 +1112,35 @@ Node
 
 ---
 
-## UnaryExpression fields
+## BinaryExpression fields
 
-Construct a UnaryExpression directly and verify:
+Construct directly and verify:
 
 ```text
 line
 column
+left
 operator
-operand
+right
 ```
 
-are retained.
+---
+
+## BinaryExpression equality
+
+Equivalent immutable trees compare equal according to existing AST semantics.
 
 ---
 
-## UnaryExpression equality
+## BinaryExpression immutability
 
-Equivalent immutable nodes should compare equal according to existing AST semantics.
-
----
-
-## UnaryExpression immutability
-
-If AST is frozen, verify fields cannot be changed.
+Preserve frozen AST behavior.
 
 ---
 
 # Parser tests
 
-## Unary minus integer
-
-Source:
-
-```ars
--10
-```
-
-Expected:
-
-```text
-UnaryExpression(MINUS)
-└── NumberLiteral(10)
-```
-
----
-
-## Unary plus integer
-
-Source:
-
-```ars
-+10
-```
-
-Expected UnaryExpression(PLUS).
-
----
-
-## NOT identifier
-
-Source:
-
-```ars
-not ready
-```
-
-Expected:
-
-```text
-UnaryExpression(NOT)
-└── Identifier("ready")
-```
-
----
-
-## NOT boolean
-
-Source:
-
-```ars
-not true
-```
-
-must parse syntactically.
-
-No evaluation occurs.
-
----
-
-## Unary source positions
-
-For:
-
-```ars
--10
-```
-
-verify:
-
-```text
-UnaryExpression column 1
-NumberLiteral column 2
-```
-
----
-
-## Leading whitespace position
-
-Source:
-
-```text
-"   -10"
-```
-
-verify unary node starts at the actual MINUS column.
-
----
-
-## Recursive NOT
-
-Source:
-
-```ars
-not not ready
-```
-
-must produce two nested UnaryExpression nodes.
-
----
-
-## Double minus with lexical separation
-
-Source:
-
-```ars
-- -10
-```
-
-must produce nested MINUS unary nodes.
-
----
-
-## Comment conflict
-
-Real Lexer source:
-
-```ars
---10
-```
-
-must remain comment syntax.
-
-Do not change lexer semantics to parse this as double unary minus.
-
-Depending on physical newline presence, resulting token stream follows existing comment behavior.
-
----
-
-## PLUS then MINUS
-
-Source:
-
-```ars
-+ -10
-```
-
-must produce nested:
-
-```text
-PLUS
-└── MINUS
-    └── NumberLiteral(10)
-```
-
----
-
-## Grouped unary
-
-Source:
-
-```ars
-(-10)
-```
-
-must produce UnaryExpression without GroupingExpression wrapper.
-
----
-
-## Unary around grouping
-
-Source:
-
-```ars
--(10)
-```
-
-must produce UnaryExpression(MINUS) around NumberLiteral(10).
-
----
-
-## Nested grouping
-
-Test:
-
-```ars
-(((-10)))
-```
-
----
-
-## NOT grouping
-
-Source:
-
-```ars
-not (ready)
-```
-
-must work.
-
----
-
-## Syntactically unusual operand
-
-Test at least one case such as:
-
-```ars
--"hello"
-```
-
-or:
-
-```ars
-not 10
-```
-
-and verify Parser accepts the syntax.
-
-Do not type-check.
-
----
-
-## Missing operand at EOF
-
-Source:
-
-```ars
--
-```
-
-must raise ParserError at EOF.
-
----
-
-## Missing operand after PLUS
-
-Source:
-
-```ars
-+
-```
-
-must raise ParserError.
-
----
-
-## Missing operand after NOT
-
-Source:
-
-```ars
-not
-```
-
-must raise ParserError.
-
----
-
-## Operand blocked by NEWLINE
-
-Physical source:
-
-```ars
--
-10
-```
-
-must fail at NEWLINE rather than silently continuing to NUMBER.
-
----
-
-## Operand blocked by RPAREN
-
-Source:
-
-```ars
-(-)
-```
-
-must fail at RPAREN.
-
----
-
-## STAR is not unary
-
-Source:
-
-```ars
-*10
-```
-
-must fail at STAR.
-
-Initial unsupported STAR must not be consumed before error.
-
----
-
-## Binary arithmetic remains unsupported
+## Addition
 
 Source:
 
@@ -1523,100 +1148,437 @@ Source:
 1 + 2
 ```
 
-must still parse only NumberLiteral(1) and leave PLUS current.
+Expected BinaryExpression(ADD).
 
 ---
 
-## Unary then binary remains partial
+## Subtraction
+
+```ars
+10 - 3
+```
+
+---
+
+## Multiplication
+
+```ars
+2 * 5
+```
+
+---
+
+## Division
+
+```ars
+10 / 2
+```
+
+---
+
+## Modulo
+
+```ars
+10 % 3
+```
+
+---
+
+## Precedence
 
 Source:
 
 ```ars
--1 + 2
+1 + 2 * 3
 ```
 
-must return UnaryExpression(-1) and leave PLUS current.
+Verify multiplication is right child of ADD.
 
 ---
 
-## Range remains unsupported
+## Reverse precedence shape
 
 Source:
 
 ```ars
--1..10
+1 * 2 + 3
 ```
 
-must return unary `-1` and leave RANGE current.
+must become:
+
+```text
+ADD
+├── MULTIPLY
+│   ├── 1
+│   └── 2
+└── 3
+```
+
+---
+
+## Grouping override
+
+```ars
+(1 + 2) * 3
+```
+
+must make ADD the left child of MULTIPLY.
+
+---
+
+## Left associativity subtraction
+
+```ars
+10 - 3 - 2
+```
+
+must parse as:
+
+```text
+(10 - 3) - 2
+```
+
+---
+
+## Left associativity division
+
+```ars
+20 / 5 / 2
+```
+
+must parse as:
+
+```text
+(20 / 5) / 2
+```
+
+---
+
+## Equal precedence mixed multiplication/division
+
+Test:
+
+```ars
+8 / 2 * 4
+```
+
+must associate left.
+
+---
+
+## Equal precedence add/subtract
+
+Test:
+
+```ars
+10 + 5 - 3
+```
+
+must associate left.
+
+---
+
+## Unary precedence
+
+Source:
+
+```ars
+-2 * 3
+```
+
+must have UnaryExpression as left child of MULTIPLY.
+
+---
+
+## Unary on right
+
+Source:
+
+```ars
+1 + -2
+```
+
+must have unary MINUS as ADD right child.
+
+---
+
+## NOT prefix regression
+
+Ensure existing:
+
+```ars
+not ready
+```
+
+still parses correctly.
+
+---
+
+## Nested unary arithmetic
+
+Test:
+
+```ars
+- -2 * +3
+```
+
+with lexical spacing required for `--`.
+
+---
+
+## Complex precedence
+
+Test:
+
+```ars
+1 + 2 * 3 - 4 / 2
+```
+
+assert the intended AST structure.
+
+---
+
+## Grouped complex precedence
+
+Test:
+
+```ars
+(1 + 2) * (3 - 4)
+```
+
+---
+
+## Percentage literal regression
+
+Source:
+
+```ars
+80%
+```
+
+must remain PercentageLiteral.
+
+---
+
+## MOD operator distinction
+
+Source:
+
+```ars
+80 % 3
+```
+
+must become BinaryExpression(MODULO).
+
+---
+
+## Duration operands syntactically allowed
+
+Example:
+
+```ars
+3s + 2s
+```
+
+should parse to ADD without semantic validation.
+
+---
+
+## String operands syntactically allowed
+
+Example:
+
+```ars
+"a" + "b"
+```
+
+should parse syntactically.
+
+---
+
+## Missing RHS EOF
+
+Source:
+
+```ars
+1 +
+```
+
+must raise ParserError at EOF.
+
+---
+
+## Missing RHS NEWLINE
+
+Physical source:
+
+```ars
+1 +
+2
+```
+
+must fail at NEWLINE.
+
+---
+
+## Missing RHS RPAREN
+
+Source:
+
+```ars
+(1 +)
+```
+
+must fail at RPAREN.
+
+---
+
+## Invalid RHS prefix operator
+
+Source:
+
+```ars
+1 * / 2
+```
+
+must fail at SLASH.
+
+---
+
+## Comparison not implemented
+
+Source:
+
+```ars
+1 + 2 = 3
+```
+
+must return arithmetic ADD expression and leave EQ current.
+
+---
+
+## Logical AND not implemented
+
+Source:
+
+```ars
+a + b and c
+```
+
+must leave AND current.
+
+---
+
+## Range not implemented
+
+Source:
+
+```ars
+1 + 2..10
+```
+
+must leave RANGE current.
+
+---
+
+## Null coalescing not implemented
+
+Source:
+
+```ars
+1 + 2 ?? fallback
+```
+
+must leave NULL_COALESCE current.
 
 ---
 
 ## Call remains unsupported
 
-Ensure unary implementation does not add call parsing.
+Verify parser did not introduce call parsing.
 
 ---
 
 ## Member access remains unsupported
 
-Ensure unary implementation does not add member parsing.
+Verify parser did not introduce member access.
 
 ---
 
 # Lexer → Parser → AST integration
 
-Use real Lexer for representative cases:
+Use real Lexer for representative expressions:
 
 ```ars
--443
-+3.14
-not ready
--(10)
-- -10
+1 + 2
+1 + 2 * 3
+(1 + 2) * 3
+-2 * 4 + 1
+80 % 3
+3s + 2s
 ```
 
-Verify complete Token → AST translation for the unary portion.
-
-Do not manually construct all integration tokens.
-
----
-
-# Existing grouping regression
-
-All TASK 018 grouping tests remain green.
-
-Examples such as:
-
-```ars
-(10)
-((true))
-```
-
-must remain unchanged.
-
----
-
-# Existing primary regression
-
-All primary parsing remains unchanged.
-
----
-
-# Existing cursor regression
-
-Parser cursor semantics remain unchanged.
-
----
-
-# Full regression
-
-Run:
+Verify source passes through:
 
 ```text
-python -m pytest
+SOURCE
+ ↓
+LEXER
+ ↓
+TOKENS
+ ↓
+PARSER
+ ↓
+BinaryExpression / UnaryExpression / literals
 ```
 
-All lexer, AST, and parser tests must remain green.
+---
+
+# `--` regression
+
+Use real Lexer to confirm:
+
+```ars
+1--2
+```
+
+does NOT become subtraction followed by unary minus.
+
+Existing lexer semantics interpret `--` as the start of a comment.
+
+Do not change this.
+
+Test a valid alternative:
+
+```ars
+1 - -2
+```
+
+which should parse as:
+
+```text
+SUBTRACT
+├── 1
+└── UnaryExpression(MINUS)
+    └── 2
+```
+
+---
+
+# Existing regressions
+
+All previous:
+
+```text
+cursor
+primary
+grouping
+unary
+AST
+lexer
+```
+
+tests must remain green.
 
 ---
 
@@ -1624,39 +1586,31 @@ All lexer, AST, and parser tests must remain green.
 
 Do NOT implement:
 
-- BinaryOperator;
-- BinaryExpression;
-- arithmetic infix parsing;
-- STAR precedence;
-- PLUS/MINUS infix roles;
-- comparisons;
-- equality;
-- `and`;
-- `or`;
-- `is`;
-- `in`;
+- comparison BinaryOperator members;
+- equality parsing;
+- LT/LTE/GT/GTE;
+- logical AND;
+- logical OR;
+- IS;
+- IN;
 - RangeExpression;
 - NullCoalesceExpression;
-- CallExpression;
-- MemberExpression;
+- calls;
+- member access;
 - indexing;
-- list literals;
-- Program;
-- statements;
+- collections;
 - assignments;
 - constant declarations;
+- Program;
+- statements;
 - blocks;
 - functions;
 - return;
 - if;
 - loops;
-- collect;
-- except;
-- when;
-- parser recovery;
 - validator;
 - interpreter;
-- runtime semantics.
+- runtime.
 
 Do not implement the next milestone.
 
@@ -1666,24 +1620,25 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. UnaryOperator exists independently from TokenType.
-2. UnaryExpression exists.
-3. unary PLUS parses.
-4. unary MINUS parses.
-5. unary NOT parses.
-6. nested unary expressions work.
-7. grouping composes with unary parsing.
-8. UnaryExpression starts at operator position.
-9. operand source position is preserved.
-10. negative numbers are represented as unary AST, not negative NumberLiteral.
-11. missing operands produce ParserError.
-12. parser performs no operand type validation.
-13. `--` remains comment syntax.
-14. binary operator roles remain unimplemented.
-15. range/null-coalesce/postfix expressions remain unimplemented.
-16. existing grouping/primary/cursor functionality remains green.
-17. full project test suite passes.
-18. no next milestone was implemented.
+1. BinaryOperator exists independently from TokenType.
+2. BinaryExpression exists.
+3. binary + parses.
+4. binary - parses.
+5. binary \* parses.
+6. binary / parses.
+7. binary % parses.
+8. multiplication/division/modulo bind tighter than addition/subtraction.
+9. all arithmetic binary operators are left-associative.
+10. grouping overrides precedence.
+11. unary expressions bind tighter than binary arithmetic.
+12. parser performs no arithmetic evaluation/type checking.
+13. missing RHS reports ParserError.
+14. `%` remains distinct from percentage literals.
+15. `--` comment behavior remains unchanged.
+16. comparison/logical/range/null-coalescing/postfix parsing remains unimplemented.
+17. all existing tests remain green.
+18. full project test suite passes.
+19. no next milestone was implemented.
 
 ---
 
@@ -1693,7 +1648,7 @@ Report:
 
 ## Implemented
 
-Exact AST and parser unary functionality added.
+Exact BinaryOperator/BinaryExpression and arithmetic parser support.
 
 ## Files changed
 
@@ -1703,17 +1658,17 @@ Exact files changed.
 
 Exact command and result.
 
+## Pratt behavior
+
+Explain the arithmetic binding powers and left-associativity convention briefly.
+
 ## AST design
 
-Confirm UnaryOperator belongs to ARS AST and does not store TokenType/Python callables.
+Confirm BinaryOperator is ARS-owned and BinaryExpression does not store TokenType or Python runtime callables.
 
-## Parser behavior
+## Lexer interactions
 
-Confirm `+`, `-`, and `not` prefix parsing and recursive unary behavior.
-
-## Lexer interaction
-
-Confirm `--` remains line-comment syntax and was not modified for double unary minus.
+Confirm `%`/PERCENTAGE and `--`/MINUS behavior remain correct.
 
 ## Decisions
 
@@ -1721,7 +1676,7 @@ Only decisions authorized by this task.
 
 ## Ambiguities
 
-Any unary/precedence ambiguity discovered in ARS 0.0.1.
+Any arithmetic/precedence ambiguity found in ARS 0.0.1.
 
 ## Current pipeline
 
@@ -1732,13 +1687,16 @@ PARSER CURSOR ✅
 PRIMARY EXPRESSIONS ✅
 GROUPING ✅
 UNARY EXPRESSIONS ✅
-BINARY EXPRESSIONS ❌
+ARITHMETIC BINARY EXPRESSIONS ✅
+COMPARISONS / LOGIC ❌
+RANGES / NULL COALESCE ❌
+POSTFIX EXPRESSIONS ❌
 STATEMENTS ❌
 INTERPRETER ❌
 ```
 
 ## Next milestone
 
-`Parser: arithmetic binary expressions and precedence`
+`Parser: comparison and logical binary expressions`
 
 Do not implement it.
