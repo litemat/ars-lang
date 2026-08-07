@@ -1,4 +1,4 @@
-"""Token cursor and basic primary-expression parsing for ARS."""
+"""Token cursor and basic prefix-expression parsing for ARS."""
 
 from collections.abc import Sequence
 
@@ -11,8 +11,18 @@ from ars.ast import (
     NumberLiteral,
     PercentageLiteral,
     StringLiteral,
+    UnaryExpression,
+    UnaryOperator,
 )
 from ars.tokens import Token, TokenType
+
+
+_PREFIX_BINDING_POWER = 100
+_UNARY_OPERATORS = {
+    TokenType.PLUS: UnaryOperator.PLUS,
+    TokenType.MINUS: UnaryOperator.MINUS,
+    TokenType.NOT: UnaryOperator.NOT,
+}
 
 
 class ParserError(Exception):
@@ -161,6 +171,18 @@ class Parser:
         return self._parse_prefix()
 
     def _parse_prefix(self) -> Expression:
+        operator_token = self.current()
+        operator = _UNARY_OPERATORS.get(operator_token.type)
+        if operator is not None:
+            self.advance()
+            operand = self.parse_expression(_PREFIX_BINDING_POWER)
+            return UnaryExpression(
+                line=operator_token.line,
+                column=operator_token.column,
+                operator=operator,
+                operand=operand,
+            )
+
         if self.match(TokenType.LPAREN):
             expression = self.parse_expression()
             self.expect(

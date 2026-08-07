@@ -226,15 +226,3 @@ def test_future_infix_syntax_inside_group_is_rejected_at_operator(
     assert error.value.expected is TokenType.RPAREN
     assert error.value.actual is actual
     assert parser.current().type is actual
-
-
-@pytest.mark.parametrize("source", ["-10", "(-10)", "not ready", "(not ready)"])
-def test_unary_syntax_remains_unsupported(source: str) -> None:
-    parser = parser_for(source)
-
-    with pytest.raises(ParserError) as error:
-        parser.parse_expression()
-
-    assert error.value.expected == "expression"
-    assert error.value.actual in (TokenType.MINUS, TokenType.NOT)
-    assert parser.current().type is error.value.actual

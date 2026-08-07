@@ -1,6 +1,7 @@
 """Foundational Abstract Syntax Tree nodes for ARS 0.0.1."""
 
 from dataclasses import dataclass
+from enum import Enum
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -19,6 +20,22 @@ class Statement(Node):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Expression(Node):
     """Base category for ARS expression nodes."""
+
+
+class UnaryOperator(Enum):
+    """Operators supported by ARS unary expressions."""
+
+    PLUS = "+"
+    MINUS = "-"
+    NOT = "not"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UnaryExpression(Expression):
+    """An ARS prefix operation and its unevaluated operand."""
+
+    operator: UnaryOperator
+    operand: Expression
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
