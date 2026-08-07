@@ -1,0 +1,76 @@
+"""Initial source traversal for the ARS lexer."""
+
+from ars.tokens import Token, TokenType
+
+
+class LexerError(Exception):
+    """Temporary error for input unsupported by the current lexer milestone."""
+
+    def __init__(self, character: str, line: int, column: int) -> None:
+        self.character = character
+        self.line = line
+        self.column = column
+        super().__init__(
+            f"Unsupported character {character!r} at line {line}, column {column}"
+        )
+
+
+class Lexer:
+    """Traverse ARS source and emit the token kinds implemented so far."""
+
+    def __init__(self, source: str) -> None:
+        self._source = source
+        self._index = 0
+        self._line = 1
+        self._column = 1
+
+    def tokenize(self) -> list[Token]:
+        """Tokenize horizontal whitespace and physical line endings."""
+
+        tokens: list[Token] = []
+
+        while not self._at_end():
+            character = self._peek()
+
+            if character in (" ", "\t"):
+                self._advance()
+            elif character == "\n" or (
+                character == "\r" and self._peek(1) == "\n"
+            ):
+                tokens.append(self._consume_newline())
+            else:
+                raise LexerError(character, self._line, self._column)
+
+        tokens.append(Token(TokenType.EOF, None, self._line, self._column))
+        return tokens
+
+    def _at_end(self) -> bool:
+        return self._index >= len(self._source)
+
+    def _peek(self, offset: int = 0) -> str | None:
+        index = self._index + offset
+        if index >= len(self._source):
+            return None
+        return self._source[index]
+
+    def _advance(self) -> str:
+        character = self._source[self._index]
+        self._index += 1
+
+        if character == "\n":
+            self._line += 1
+            self._column = 1
+        else:
+            self._column += 1
+
+        return character
+
+    def _consume_newline(self) -> Token:
+        line = self._line
+        column = self._column
+
+        if self._peek() == "\r":
+            self._advance()
+        self._advance()
+
+        return Token(TokenType.NEWLINE, "\n", line, column)
