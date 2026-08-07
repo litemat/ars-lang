@@ -177,11 +177,6 @@ def test_unexpected_closing_parenthesis_is_not_an_expression() -> None:
             TokenType.RANGE,
         ),
         (
-            "value ?? fallback",
-            Identifier(line=1, column=1, name="value"),
-            TokenType.NULL_COALESCE,
-        ),
-        (
             'print("x")',
             Identifier(line=1, column=1, name="print"),
             TokenType.LPAREN,
@@ -206,7 +201,6 @@ def test_future_infix_and_postfix_syntax_remains_unconsumed(
     ("source", "actual"),
     [
         ("(1..10)", TokenType.RANGE),
-        ("(value ?? fallback)", TokenType.NULL_COALESCE),
     ],
 )
 def test_future_infix_syntax_inside_group_is_rejected_at_operator(

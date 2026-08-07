@@ -465,7 +465,6 @@ def test_invalid_prefix_on_comparison_rhs_reports_parser_error() -> None:
     ("source", "remaining_type"),
     [
         ("a = 1..10", TokenType.RANGE),
-        ("a = b ?? fallback", TokenType.NULL_COALESCE),
     ],
 )
 def test_future_infix_tokens_remain_current(

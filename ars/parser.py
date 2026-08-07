@@ -9,6 +9,7 @@ from ars.ast import (
     DurationLiteral,
     Expression,
     Identifier,
+    NullCoalesceExpression,
     NullLiteral,
     NumberLiteral,
     PercentageLiteral,
@@ -20,6 +21,7 @@ from ars.tokens import Token, TokenType
 
 
 _PREFIX_BINDING_POWER = 100
+_NULL_COALESCE_BINDING_POWER = 0
 _UNARY_OPERATORS = {
     TokenType.PLUS: UnaryOperator.PLUS,
     TokenType.MINUS: UnaryOperator.MINUS,
@@ -190,6 +192,20 @@ class Parser:
         left = self._parse_prefix()
 
         while True:
+            if self.check(TokenType.NULL_COALESCE):
+                if _NULL_COALESCE_BINDING_POWER < min_binding_power:
+                    break
+
+                self.advance()
+                right = self.parse_expression(_NULL_COALESCE_BINDING_POWER)
+                left = NullCoalesceExpression(
+                    line=left.line,
+                    column=left.column,
+                    left=left,
+                    right=right,
+                )
+                continue
+
             infix = _INFIX_OPERATORS.get(self.current().type)
             if infix is None:
                 break

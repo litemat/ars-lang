@@ -68,6 +68,14 @@ class BinaryExpression(Expression):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class NullCoalesceExpression(Expression):
+    """An ARS null-coalescing expression with unevaluated operands."""
+
+    left: Expression
+    right: Expression
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Program(Node):
     """Root AST node containing top-level statements in source order."""
 

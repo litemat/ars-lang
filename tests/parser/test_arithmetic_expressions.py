@@ -343,7 +343,6 @@ def test_invalid_arithmetic_rhs_reports_parser_error(
     ("source", "remaining_type"),
     [
         ("1 + 2..10", TokenType.RANGE),
-        ("1 + 2 ?? fallback", TokenType.NULL_COALESCE),
         ("foo + bar()", TokenType.LPAREN),
         ("foo + response.data", TokenType.DOT),
     ],
