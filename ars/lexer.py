@@ -12,6 +12,17 @@ _STRING_ESCAPES = {
     "r": "\r",
     "t": "\t",
 }
+_PUNCTUATION_TYPES = {
+    ":": TokenType.COLON,
+    ",": TokenType.COMMA,
+    ".": TokenType.DOT,
+    "(": TokenType.LPAREN,
+    ")": TokenType.RPAREN,
+    "[": TokenType.LBRACKET,
+    "]": TokenType.RBRACKET,
+    "{": TokenType.LBRACE,
+    "}": TokenType.RBRACE,
+}
 
 
 class LexerError(Exception):
@@ -65,7 +76,7 @@ class Lexer:
         self._column = 1
 
     def tokenize(self) -> list[Token]:
-        """Tokenize strings, literals, identifiers, comments, and line endings."""
+        """Tokenize punctuation, literals, identifiers, comments, and lines."""
 
         tokens: list[Token] = []
 
@@ -88,6 +99,10 @@ class Lexer:
                 tokens.append(self._consume_identifier())
             elif self._is_decimal_digit(character):
                 tokens.append(self._consume_number())
+            elif character in _PUNCTUATION_TYPES:
+                tokens.append(
+                    self._consume_punctuation(_PUNCTUATION_TYPES[character])
+                )
             else:
                 raise LexerError(character, self._line, self._column)
 
@@ -124,6 +139,13 @@ class Lexer:
         self._advance()
 
         return Token(TokenType.NEWLINE, "\n", line, column)
+
+    def _consume_punctuation(self, token_type: TokenType) -> Token:
+        line = self._line
+        column = self._column
+        value = self._advance()
+
+        return Token(token_type, value, line, column)
 
     def _consume_comment(self) -> None:
         self._advance()

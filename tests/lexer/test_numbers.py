@@ -97,16 +97,49 @@ def test_leading_zeroes_are_accepted_without_extra_semantics() -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "column"),
-    [(".5", 1), ("1.", 2), ("1..1000", 2), ("1.2.3", 4)],
+    ("source", "expected"),
+    [
+        (
+            ".5",
+            [
+                Token(TokenType.DOT, ".", 1, 1),
+                Token(TokenType.NUMBER, 5, 1, 2),
+                Token(TokenType.EOF, None, 1, 3),
+            ],
+        ),
+        (
+            "1.",
+            [
+                Token(TokenType.NUMBER, 1, 1, 1),
+                Token(TokenType.DOT, ".", 1, 2),
+                Token(TokenType.EOF, None, 1, 3),
+            ],
+        ),
+        (
+            "1..1000",
+            [
+                Token(TokenType.NUMBER, 1, 1, 1),
+                Token(TokenType.DOT, ".", 1, 2),
+                Token(TokenType.DOT, ".", 1, 3),
+                Token(TokenType.NUMBER, 1000, 1, 4),
+                Token(TokenType.EOF, None, 1, 8),
+            ],
+        ),
+        (
+            "1.2.3",
+            [
+                Token(TokenType.NUMBER, 1.2, 1, 1),
+                Token(TokenType.DOT, ".", 1, 4),
+                Token(TokenType.NUMBER, 3, 1, 5),
+                Token(TokenType.EOF, None, 1, 6),
+            ],
+        ),
+    ],
 )
-def test_unsupported_dot_forms_fail_at_unconsumed_dot(source: str, column: int) -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer(source).tokenize()
-
-    assert error.value.character == "."
-    assert error.value.line == 1
-    assert error.value.column == column
+def test_dot_adjacent_to_digits_does_not_change_numeric_rules(
+    source: str, expected: list[Token]
+) -> None:
+    assert Lexer(source).tokenize() == expected
 
 
 def test_minus_is_not_part_of_number() -> None:

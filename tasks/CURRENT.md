@@ -1,30 +1,41 @@
-# TASK 010 — Lexer: string escape sequences
+# TASK 011 — Lexer: punctuation and delimiters
 
 ## Goal
 
-Add escape-sequence decoding to existing ARS string literals.
+Implement basic ARS punctuation and delimiter tokenization.
 
-ARS currently supports:
-
-```ars
-'...'
-"..."
-```
-
-This milestone adds a deliberately small escape set for ARS 0.0.1:
+This milestone adds lexical support for:
 
 ```text
-\\   backslash
-\'   single quote
-\"   double quote
-\n   newline
-\r   carriage return
-\t   tab
+:
+,
+.
+(
+)
+[
+]
+{
+}
 ```
 
-The lexer must decode these sequences into the resulting `Token.value`.
+using the existing token types:
 
-Do not implement f-strings, interpolation, Unicode escapes, hexadecimal escapes, raw strings, multiline strings, parser functionality, or runtime string operations.
+```text
+COLON
+COMMA
+DOT
+
+LPAREN
+RPAREN
+
+LBRACKET
+RBRACKET
+
+LBRACE
+RBRACE
+```
+
+Do not implement arithmetic operators, comparison operators, RANGE `..`, NULL_COALESCE `??`, INDENT/DEDENT, parser semantics, AST, or runtime behavior.
 
 ---
 
@@ -35,10 +46,10 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant string/escape sections of `docs/specs/ARS_0.0.1.md`
+- relevant lexer/punctuation sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
-- all existing string lexer tests
+- all existing lexer tests
 
 Current implementation target remains:
 
@@ -46,668 +57,670 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-If the authoritative ARS 0.0.1 specification explicitly defines a different escape set, do not silently override it.
-
-Report the conflict before expanding semantics beyond this task.
+Do not implement features from later language versions.
 
 ---
 
-# Existing string behavior
+# Existing lexer behavior
 
-The lexer already supports:
+The lexer currently supports:
 
-```ars
-'hello'
-"hello"
-''
-""
-```
+- source traversal;
+- source positions;
+- whitespace;
+- LF / CRLF;
+- NEWLINE;
+- EOF;
+- `--` comments;
+- identifiers;
+- keywords;
+- true / false / null;
+- constant identifiers;
+- integer numbers;
+- decimal numbers;
+- durations;
+- percentages;
+- single-quoted strings;
+- double-quoted strings;
+- string escape sequences.
 
-using:
-
-```text
-TokenType.STRING
-```
-
-Both delimiter types share the same generalized string-scanning behavior.
-
-Preserve that architecture.
-
-Do not create separate escape implementations for single-quoted and double-quoted strings.
-
----
-
-# Core principle
-
-String token values represent the decoded string value.
-
-Example source:
-
-```ars
-"hello\nworld"
-```
-
-must produce conceptually:
-
-```python
-Token(
-    TokenType.STRING,
-    "hello\nworld",
-    line=1,
-    column=1,
-)
-```
-
-where the token value contains an actual newline character.
-
-The token value must NOT remain:
-
-```text
-hello\nworld
-```
-
-with a literal backslash and `n`.
+Preserve all existing behavior.
 
 ---
 
-# Supported escapes
+# Required punctuation
 
-Implement exactly the following escape sequences unless the current 0.0.1 specification explicitly says otherwise.
+Implement the following one-character tokens.
 
-## Backslash
+## Colon
 
 Source:
 
 ```ars
-"\\"
+:
 ```
 
-Value:
+→
 
 ```text
-\
+COLON(":")
 ```
 
 ---
 
-## Single quote
+## Comma
 
 Source:
 
 ```ars
-'it\'s healthy'
+,
 ```
 
-Value:
+→
 
 ```text
-it's healthy
+COMMA(",")
 ```
-
-It must NOT terminate the single-quoted string.
 
 ---
 
-## Double quote
+## Dot
 
 Source:
 
 ```ars
-"status = \"healthy\""
+.
 ```
 
-Value:
+→
 
 ```text
-status = "healthy"
+DOT(".")
 ```
-
-It must NOT terminate the double-quoted string.
-
----
-
-## Newline escape
-
-Source:
-
-```ars
-"line1\nline2"
-```
-
-Token value contains:
-
-```text
-line1
-line2
-```
-
-with one actual newline character between them.
 
 IMPORTANT:
 
-This is NOT a physical source newline.
-
-The source file remains one physical line.
-
----
-
-## Carriage return escape
-
-Source:
-
-```ars
-"a\rb"
-```
-
-Token value contains an actual:
+Do not confuse standalone DOT with:
 
 ```text
-\r
+decimal point
+future RANGE ..
 ```
 
-character.
+Existing numeric rules must remain intact.
 
 ---
 
-## Tab escape
-
-Source:
+## Parentheses
 
 ```ars
-"key\tvalue"
+(
+)
 ```
 
-Token value contains an actual tab character.
+→
+
+```text
+LPAREN("(")
+RPAREN(")")
+```
 
 ---
 
-# Escapes work in both delimiter styles
+## Brackets
 
-The escape decoder is shared.
+```ars
+[
+]
+```
+
+→
+
+```text
+LBRACKET("[")
+RBRACKET("]")
+```
+
+---
+
+## Braces
+
+```ars
+{
+}
+```
+
+→
+
+```text
+LBRACE("{")
+RBRACE("}")
+```
+
+---
+
+# Token values
+
+For punctuation tokens, preserve the source character as the token value.
 
 Examples:
-
-```ars
-"it's fine"
-```
-
-requires no escape because `'` is not the delimiter.
-
-Likewise:
-
-```ars
-'status = "healthy"'
-```
-
-requires no escape.
-
-However these also work:
-
-```ars
-"quote: \""
-'quote: \''
-```
-
-Do not make escape availability depend unnecessarily on delimiter choice.
-
----
-
-# Escaped delimiter
-
-An escaped delimiter must NOT terminate the string.
-
-Example:
-
-```ars
-'it\'s working'
-```
-
-must produce exactly one STRING token.
-
-Likewise:
-
-```ars
-"say \"hello\""
-```
-
-must produce exactly one STRING token.
-
----
-
-# Escaped backslash before delimiter
-
-Correctly process sequences such as:
-
-```ars
-"c:\\temp"
-```
-
-Value conceptually:
-
-```text
-c:\temp
-```
-
-Do not treat the second backslash as beginning another unrelated token.
-
-Escape handling occurs inside the string scanner.
-
----
-
-# Unknown escape sequences
-
-Unknown escape sequences are invalid in ARS 0.0.1 for this milestone.
-
-Examples:
-
-```text
-\q
-\x
-\u
-\z
-```
-
-must produce a lexer-level string/escape error.
-
-Do NOT silently:
-
-- remove the backslash;
-- preserve the sequence unchanged;
-- interpret it like Python;
-- invent additional escapes.
-
-Example:
-
-```ars
-"hello\qworld"
-```
-
-must fail lexically.
-
----
-
-# Error diagnostics
-
-Prefer a focused lexer-level error such as:
 
 ```python
-InvalidEscapeSequenceError
+Token(TokenType.COLON, ":", ...)
+Token(TokenType.COMMA, ",", ...)
+Token(TokenType.DOT, ".", ...)
 ```
 
-if the current lexer error architecture supports adding a small dedicated error cleanly.
+and similarly for delimiters.
 
-Otherwise extend the existing lexer error model consistently.
-
-The error should retain useful location information.
-
-Prefer the location of the backslash starting the invalid escape.
-
-Conceptually:
-
-```text
-Invalid escape sequence \q at line 1, column 7
-```
-
-Exact wording may follow existing project conventions.
-
-Do not expose raw Python exceptions.
+Do not use `None` for punctuation values unless the existing specification explicitly requires that representation.
 
 ---
 
-# Backslash at EOF
+# Position tracking
+
+Token position points to the punctuation character itself.
 
 Example:
 
 ```text
-"hello\
+"   :"
 ```
 
-with no following character and no closing quote must fail lexically.
-
-It must not:
-
-- cause `IndexError`;
-- silently ignore the backslash;
-- produce a partial STRING.
-
-Use the existing unterminated-string/error architecture consistently.
-
----
-
-# Backslash before physical newline
-
-Do NOT introduce source line continuation.
-
-This physical source:
+must emit:
 
 ```text
-"hello\
-world"
+COLON
 ```
 
-must remain invalid.
-
-A backslash immediately followed by a physical LF or CRLF does NOT make the string multiline.
-
-ARS single/double quoted strings remain single-line lexical constructs.
-
-Do not consume a physical newline as an escape continuation.
-
----
-
-# Escaped newline versus physical newline
-
-These are different.
-
-Valid:
+at:
 
 ```text
-"hello\nworld"
+line 1
+column 4
 ```
-
-where `\n` is two source characters.
-
-Invalid:
-
-```text
-"hello
-world"
-```
-
-where an actual physical newline appears before the closing quote.
-
-Preserve this distinction explicitly.
-
----
-
-# Comments inside escaped strings
-
-Existing behavior remains.
 
 Example:
 
-```ars
-"-- still text\nnext"
+```text
+"\n  ["
 ```
 
-is one STRING.
-
-The `--` inside the string is not a comment.
-
-The decoded `\n` does not cause comment scanning or NEWLINE token emission because it exists only in the string value.
-
----
-
-# NEWLINE token interaction
-
-This is critical.
-
-Source:
-
-```ars
-"one\ntwo"
-```
-
-must produce:
+must emit:
 
 ```text
-STRING("one<decoded-newline>two")
+NEWLINE
+LBRACKET
 EOF
 ```
 
-It must NOT produce:
+with LBRACKET at:
 
 ```text
-STRING("one")
+line 2
+column 3
+```
+
+---
+
+# Colon interaction
+
+This milestone does not implement assignment semantics.
+
+Example:
+
+```ars
+host: 'node1'
+```
+
+should now lex completely as:
+
+```text
+IDENT("host")
+COLON(":")
+STRING("node1")
+EOF
+```
+
+The lexer must not know that `:` later means assignment/declaration syntax.
+
+That belongs to the parser.
+
+---
+
+# Constant declaration interaction
+
+Example:
+
+```ars
+#timeout: 3
+```
+
+should lex as:
+
+```text
+CONSTANT_IDENT("timeout")
+COLON(":")
+NUMBER(3)
+EOF
+```
+
+Do not implement immutability or declaration semantics.
+
+---
+
+# Function-call-shaped input
+
+Example:
+
+```ars
+print('hello')
+```
+
+should lex as:
+
+```text
+IDENT("print")
+LPAREN("(")
+STRING("hello")
+RPAREN(")")
+EOF
+```
+
+No call AST or function semantics are implemented in this task.
+
+---
+
+# List-shaped input
+
+Example:
+
+```ars
+ports: [22, 80, 443]
+```
+
+should lex as:
+
+```text
+IDENT("ports")
+COLON
+LBRACKET
+NUMBER(22)
+COMMA
+NUMBER(80)
+COMMA
+NUMBER(443)
+RBRACKET
+EOF
+```
+
+Do not construct list values.
+
+---
+
+# Dictionary-shaped input
+
+Example:
+
+```ars
+config: {
+    ...
+}
+```
+
+Punctuation should tokenize correctly.
+
+However:
+
+INDENT and DEDENT are NOT implemented yet.
+
+Therefore tests should avoid requiring successful tokenization of indentation-dependent multiline structures if leading indentation would introduce behavior outside this milestone.
+
+A one-line example is appropriate:
+
+```ars
+config: {'host', 'api'}
+```
+
+if it only exercises current tokens.
+
+Do not implement dictionary semantics.
+
+---
+
+# Dot interaction with identifiers
+
+Example:
+
+```ars
+response.data
+```
+
+must tokenize as:
+
+```text
+IDENT("response")
+DOT(".")
+IDENT("data")
+EOF
+```
+
+Do not implement member access semantics.
+
+The parser will later interpret DOT.
+
+---
+
+# Dot interaction with numbers
+
+Existing decimal behavior must remain unchanged.
+
+Source:
+
+```ars
+3.14
+```
+
+must still produce exactly:
+
+```text
+NUMBER(3.14)
+EOF
+```
+
+NOT:
+
+```text
+NUMBER(3)
+DOT
+NUMBER(14)
+```
+
+---
+
+# Standalone dot
+
+Source:
+
+```text
+"."
+```
+
+must now produce:
+
+```text
+DOT(".")
+EOF
+```
+
+Previously this may have raised LexerError.
+
+That behavior is intentionally replaced by this milestone.
+
+---
+
+# Future RANGE interaction — CRITICAL
+
+ARS later supports:
+
+```ars
+1..1000
+```
+
+This milestone adds DOT but does NOT add RANGE.
+
+Therefore:
+
+```ars
+1..1000
+```
+
+may currently tokenize as:
+
+```text
+NUMBER(1)
+DOT(".")
+DOT(".")
+NUMBER(1000)
+EOF
+```
+
+because RANGE does not exist yet at the scanner level.
+
+This temporary behavior is acceptable for TASK 011.
+
+IMPORTANT:
+
+Do not modify numeric scanning so that `1..1000` becomes `NUMBER(1.0)`.
+
+The number scanner must still stop before `..`.
+
+RANGE longest-match behavior will replace `DOT DOT` in a later operator milestone.
+
+---
+
+# Dot inside strings
+
+Existing string behavior remains.
+
+Source:
+
+```ars
+'api.example.com'
+```
+
+must remain exactly one:
+
+```text
+STRING("api.example.com")
+```
+
+No DOT tokens are emitted inside strings.
+
+---
+
+# Commas inside strings
+
+Likewise:
+
+```ars
+'a,b,c'
+```
+
+must remain one STRING token.
+
+---
+
+# Brackets/braces inside strings
+
+Examples:
+
+```ars
+'[hello]'
+'{status}'
+'(test)'
+```
+
+must remain STRING content.
+
+Do not recursively tokenize punctuation inside strings.
+
+---
+
+# Comments interaction
+
+Source:
+
+```ars
+host: 'api' -- comment
+```
+
+with trailing newline must produce:
+
+```text
+IDENT
+COLON
+STRING
 NEWLINE
-STRING("two")
+EOF
 ```
 
-because the newline exists only in the decoded value.
-
-Only physical source line endings emit:
-
-```text
-TokenType.NEWLINE
-```
+Comment contents remain ignored.
 
 ---
 
-# Source positions
+# No delimiter balancing in lexer
 
-Escape decoding must not alter source-coordinate tracking.
-
-Example source:
-
-```text
-"ab\ncd" next
-```
-
-The source contains four characters for:
-
-```text
-ab\n
-```
-
-before `c`:
-
-```text
-a
-b
-\
-n
-```
-
-The lexer cursor must advance according to SOURCE characters, not decoded value length.
-
-Do not update source columns based on resulting decoded string length.
-
----
-
-# Exact distinction between source and value
-
-For string scanning, keep these concepts separate:
-
-```text
-source lexeme
-decoded value
-source position
-```
+The lexer does NOT validate balanced delimiters.
 
 For example:
 
 ```ars
-"a\tb"
+(
 ```
 
-Source inner text:
+still produces:
 
 ```text
-a\tb
+LPAREN
+EOF
 ```
 
-Decoded token value:
+The lexer must not raise an error because `)` is missing.
+
+Likewise:
+
+```ars
+]
+```
+
+is lexically valid as:
 
 ```text
-a<TAB>b
+RBRACKET
+EOF
 ```
 
-Source cursor advancement:
+Delimiter matching belongs to parser/validator stages.
+
+---
+
+# No contextual punctuation behavior
+
+Punctuation tokens are purely lexical.
+
+Examples:
 
 ```text
-4 source characters inside the delimiters
+::
+,,,
+(((
+]]]
+{}[]
 ```
 
-Do not reconstruct source coordinates from decoded values.
+should tokenize as their corresponding token sequences.
+
+Do not add parser-like restrictions.
 
 ---
 
 # Recommended implementation shape
 
-Extend the existing generalized string scanner.
-
-Conceptually:
-
-```text
-consume opening delimiter
-
-value = []
-
-while not EOF:
-    char = current
-
-    if char == delimiter:
-        consume delimiter
-        return STRING(decoded value)
-
-    if char is physical newline:
-        error
-
-    if char == "\":
-        consume backslash
-
-        if EOF or physical newline:
-            error
-
-        escaped = current
-
-        decode using small explicit mapping
-
-        consume escaped character
-        append decoded value
-        continue
-
-    consume ordinary character
-    append it
-```
-
-A small explicit escape mapping is appropriate:
+A small mapping is appropriate:
 
 ```python
-ESCAPES = {
-    "\\": "\\",
-    "'": "'",
-    '"': '"',
-    "n": "\n",
-    "r": "\r",
-    "t": "\t",
+SINGLE_CHAR_TOKENS = {
+    ":": TokenType.COLON,
+    ",": TokenType.COMMA,
+    ".": TokenType.DOT,
+    "(": TokenType.LPAREN,
+    ")": TokenType.RPAREN,
+    "[": TokenType.LBRACKET,
+    "]": TokenType.RBRACKET,
+    "{": TokenType.LBRACE,
+    "}": TokenType.RBRACE,
 }
 ```
 
-The exact location of this mapping may vary.
+The exact location/name may differ.
 
-Do not make it public API unnecessarily.
+Avoid a large chain of duplicated `elif` statements if a simple mapping keeps the lexer clearer.
 
----
-
-# Do not delegate escape decoding to Python
-
-Do NOT use approaches such as:
-
-```python
-bytes(...).decode("unicode_escape")
-```
-
-or:
-
-```python
-ast.literal_eval(...)
-```
-
-or Python source evaluation.
-
-ARS owns its string semantics.
-
-Escape decoding must be explicit and controlled by the ARS lexer.
-
-This prevents Python-specific behavior from leaking into the language.
+However, do not over-engineer a generic token registry.
 
 ---
 
-# Unknown escape example
+# Scanner priority
 
-Source:
+Existing higher-level token scanners must remain higher priority where necessary.
 
-```ars
-"test\q"
-```
-
-must fail at the backslash/escape location.
-
-Do not accept it simply because Python or another decoder might assign it some behavior.
-
----
-
-# No Unicode escapes yet
-
-Do NOT implement:
+Examples:
 
 ```text
-\u0041
-\U00000041
-\x41
-\N{...}
+3.14
 ```
 
-Unicode characters may still appear literally in a STRING if the existing source handling permits normal Unicode source text.
+must be scanned by the NUMBER logic before standalone DOT can interfere.
 
-For example:
+Strings must consume punctuation internally.
 
-```ars
-"Привет"
-```
+Comments must consume their contents.
 
-may remain ordinary literal characters.
+Constant identifiers remain unchanged.
 
-But encoded escape notation is not part of this milestone.
-
----
-
-# No null escape
-
-Do NOT implement:
+A reasonable conceptual order is:
 
 ```text
-\0
+whitespace/newline
+comments
+strings
+constant identifiers
+identifiers/keywords
+numbers + duration/percentage
+single-character punctuation
+unsupported input
 ```
 
-unless explicitly required by the current ARS specification.
-
-Keep the initial escape language intentionally small.
+Follow the existing implementation if its order already provides equivalent semantics.
 
 ---
 
-# No octal escapes
+# Explicitly out of scope
 
 Do NOT implement:
 
-```text
-\123
-```
+- `+`
+- `-`
+- `*`
+- `/`
+- `%` as modulo operator
+- `=`
+- `!=`
+- `<`
+- `<=`
+- `>`
+- `>=`
+- `..` RANGE
+- `??`
+- unary operators
+- parser precedence
+- member access AST
+- function call AST
+- list AST
+- dictionary AST
+- INDENT
+- DEDENT
+- parser
+- AST
+- validator
+- interpreter
+- runtime
+- WARN
+- networking
+- concurrency.
 
----
-
-# No raw strings
-
-Do NOT implement:
-
-```text
-r"hello\n"
-r'...'
-```
-
----
-
-# No f-strings
-
-Do NOT implement:
-
-```ars
-f"hello {name}"
-f'hello {name}'
-```
-
-An `f` prefix remains outside this milestone.
+Do not begin the next milestone.
 
 ---
 
@@ -722,230 +735,293 @@ tests/lexer/
 Prefer:
 
 ```text
-tests/lexer/test_string_escapes.py
+tests/lexer/test_punctuation.py
 ```
 
 At minimum cover the following.
 
 ---
 
-## Newline escape
+## Every punctuation token
+
+Tokenize:
+
+```text
+":,.()[]{}"
+```
+
+Expected:
+
+```text
+COLON
+COMMA
+DOT
+LPAREN
+RPAREN
+LBRACKET
+RBRACKET
+LBRACE
+RBRACE
+EOF
+```
+
+Verify token values and positions.
+
+---
+
+## Assignment-shaped source
+
+Source:
+
+```ars
+host: 'node1'
+```
+
+Expected:
+
+```text
+IDENT("host")
+COLON(":")
+STRING("node1")
+EOF
+```
+
+---
+
+## Constant-shaped source
+
+Source:
+
+```ars
+#timeout: 3
+```
+
+Expected:
+
+```text
+CONSTANT_IDENT("timeout")
+COLON
+NUMBER(3)
+EOF
+```
+
+---
+
+## Function-call-shaped source
+
+Source:
+
+```ars
+print('hello')
+```
+
+Expected:
+
+```text
+IDENT("print")
+LPAREN
+STRING("hello")
+RPAREN
+EOF
+```
+
+---
+
+## List-shaped source
+
+Source:
+
+```ars
+ports: [22, 80, 443]
+```
+
+Expected token sequence:
+
+```text
+IDENT
+COLON
+LBRACKET
+NUMBER
+COMMA
+NUMBER
+COMMA
+NUMBER
+RBRACKET
+EOF
+```
+
+Verify values.
+
+---
+
+## Member-access-shaped source
+
+Source:
+
+```ars
+response.data
+```
+
+Expected:
+
+```text
+IDENT("response")
+DOT
+IDENT("data")
+EOF
+```
+
+---
+
+## Decimal regression
+
+Source:
+
+```ars
+3.14
+```
+
+must remain:
+
+```text
+NUMBER(3.14)
+EOF
+```
+
+---
+
+## Future range compatibility
+
+Source:
+
+```ars
+1..1000
+```
+
+RANGE is NOT implemented yet.
+
+Expected temporary behavior is acceptable as:
+
+```text
+NUMBER(1)
+DOT
+DOT
+NUMBER(1000)
+EOF
+```
+
+Verify especially that the first token is NUMBER(1), not NUMBER(1.0).
+
+Do not implement RANGE in this task.
+
+---
+
+## Punctuation inside string
+
+Source:
+
+```ars
+'api.example.com:443/path'
+```
+
+must remain one STRING token.
+
+---
+
+## Delimiters inside string
+
+Source:
+
+```ars
+'[a, b, {c}]'
+```
+
+must remain one STRING.
+
+---
+
+## Comment interaction
+
+Source:
+
+```ars
+host: 'api' -- comment\n
+```
+
+must produce:
+
+```text
+IDENT
+COLON
+STRING
+NEWLINE
+EOF
+```
+
+---
+
+## Unbalanced delimiter is lexical
 
 Source:
 
 ```text
-"line1\\nline2"
-```
-
-The resulting STRING value must equal Python test value:
-
-```python
-"line1\nline2"
-```
-
----
-
-## Tab escape
-
-Source representing:
-
-```ars
-"key\tvalue"
-```
-
-must decode to a string containing an actual tab.
-
----
-
-## Carriage return escape
-
-Verify:
-
-```text
-\r
-```
-
-decodes correctly.
-
----
-
-## Backslash escape
-
-Source representing:
-
-```ars
-"\\"
-```
-
-must produce STRING value containing one backslash.
-
----
-
-## Escaped double quote
-
-Source representing:
-
-```ars
-"say \"hello\""
+"("
 ```
 
 must produce:
 
 ```text
-say "hello"
+LPAREN
+EOF
 ```
+
+without lexer failure.
 
 ---
 
-## Escaped single quote
+## Closing delimiter alone
 
-Source representing:
+Source:
 
-```ars
-'it\'s working'
+```text
+"]"
 ```
 
 must produce:
 
 ```text
-it's working
+RBRACKET
+EOF
 ```
 
 ---
 
-## Escapes in opposite delimiter styles
+## Position tracking
 
-Verify escape decoding remains shared for both:
+Source:
 
 ```text
-'...'
-"..."
+"  [1, 2]"
 ```
 
----
-
-## Multiple escapes
-
-Example:
-
-```ars
-"a\tb\nc\\d"
-```
-
-Verify the complete decoded value.
-
----
-
-## Comment marker after decoded escape
-
-Example:
-
-```ars
-"-- text\nnext"
-```
-
-must remain ONE STRING token.
-
-No NEWLINE token is emitted for decoded `\n`.
-
----
-
-## Physical newline still invalid
-
-Source containing an actual newline inside a quoted string must still raise the unterminated-string error.
-
----
-
-## Invalid escape
-
-At minimum test:
+verify exact positions for:
 
 ```text
-\q
-\x
-\u
+LBRACKET
+NUMBER
+COMMA
+NUMBER
+RBRACKET
+EOF
 ```
 
-Each must fail lexically.
-
-Do not accidentally implement them.
-
 ---
 
-## Invalid escape position
-
-Verify the lexer error points to the source position of the invalid escape consistently.
-
----
-
-## Trailing backslash
-
-A string ending with a backslash before EOF must fail cleanly.
-
-No raw Python exception may escape.
-
----
-
-## Escape before physical LF
-
-A backslash followed by an actual physical newline must not create line continuation.
-
-It must fail.
-
----
-
-## Escape before CRLF
-
-Same behavior for CRLF.
-
----
-
-## Source-position regression
-
-Verify a token following a completed string with escapes has its correct SOURCE column.
-
-Example conceptually:
-
-```text
-"a\nb" next
-```
-
-The next identifier position must be based on source characters:
-
-```text
-"a\nb"
-```
-
-not decoded string length.
-
-This is an important regression test.
-
----
-
-## Existing strings regression
-
-All previous single/double quote tests must continue passing.
-
-Especially verify:
-
-```ars
-'hello'
-"hello"
-'status = "healthy"'
-"it's healthy"
-''
-""
-```
-
-remain unchanged.
-
----
-
-## Existing lexer regression
+## Regression
 
 Run the full test suite.
 
-All previous milestones must remain green.
+All existing milestones must remain green.
 
 ---
 
@@ -953,22 +1029,21 @@ All previous milestones must remain green.
 
 The task is complete when:
 
-1. `\\` decodes correctly.
-2. `\'` decodes correctly.
-3. `\"` decodes correctly.
-4. `\n` decodes correctly.
-5. `\r` decodes correctly.
-6. `\t` decodes correctly.
-7. Escaped delimiters do not terminate strings.
-8. Unknown escapes fail lexically.
-9. Physical newlines remain forbidden inside basic strings.
-10. Escape decoding does not emit NEWLINE tokens.
-11. Source positions are based on source characters, not decoded values.
-12. Single and double strings share escape semantics.
-13. No Python escape-decoder shortcut is used.
-14. No Unicode/hex/raw/f-string support was added.
-15. Full test suite passes.
-16. No next milestone was implemented.
+1. `:` works.
+2. `,` works.
+3. standalone `.` works.
+4. parentheses work.
+5. brackets work.
+6. braces work.
+7. punctuation token values preserve source characters.
+8. positions are correct.
+9. decimal NUMBER behavior remains unchanged.
+10. string/comment behavior remains unchanged.
+11. lexer does not attempt delimiter balancing.
+12. RANGE is not implemented.
+13. operators are not implemented.
+14. full test suite passes.
+15. no next milestone was implemented.
 
 ---
 
@@ -998,6 +1073,6 @@ Any specification ambiguity discovered.
 
 ## Next milestone
 
-`Lexer: punctuation and delimiters`
+`Lexer: operators and longest-match tokenization`
 
 Do not implement it.

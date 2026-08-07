@@ -80,18 +80,48 @@ def test_newlines_and_leading_whitespace_preserve_positions() -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "column"),
-    [(".5s", 1), ("1.s", 2), (".5%", 1), ("1.%", 2)],
+    ("source", "expected"),
+    [
+        (
+            ".5s",
+            [
+                Token(TokenType.DOT, ".", 1, 1),
+                Token(TokenType.DURATION, "5s", 1, 2),
+                Token(TokenType.EOF, None, 1, 4),
+            ],
+        ),
+        (
+            "1.s",
+            [
+                Token(TokenType.NUMBER, 1, 1, 1),
+                Token(TokenType.DOT, ".", 1, 2),
+                Token(TokenType.IDENT, "s", 1, 3),
+                Token(TokenType.EOF, None, 1, 4),
+            ],
+        ),
+        (
+            ".5%",
+            [
+                Token(TokenType.DOT, ".", 1, 1),
+                Token(TokenType.PERCENTAGE, "5%", 1, 2),
+                Token(TokenType.EOF, None, 1, 4),
+            ],
+        ),
+    ],
 )
-def test_invalid_decimal_forms_do_not_become_suffixed_literals(
-    source: str, column: int
+def test_dot_adjacent_to_suffixed_literal_stays_a_separate_token(
+    source: str, expected: list[Token]
 ) -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer(source).tokenize()
+    assert Lexer(source).tokenize() == expected
 
-    assert error.value.character == "."
+
+def test_trailing_dot_does_not_attach_percentage_suffix() -> None:
+    with pytest.raises(LexerError) as error:
+        Lexer("1.%").tokenize()
+
+    assert error.value.character == "%"
     assert error.value.line == 1
-    assert error.value.column == column
+    assert error.value.column == 3
 
 
 @pytest.mark.parametrize(
@@ -137,9 +167,10 @@ def test_negative_sign_is_not_part_of_suffixed_literal() -> None:
 
 
 def test_range_compatibility_is_preserved() -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer("1..1000").tokenize()
-
-    assert error.value.character == "."
-    assert error.value.line == 1
-    assert error.value.column == 2
+    assert Lexer("1..1000").tokenize() == [
+        Token(TokenType.NUMBER, 1, 1, 1),
+        Token(TokenType.DOT, ".", 1, 2),
+        Token(TokenType.DOT, ".", 1, 3),
+        Token(TokenType.NUMBER, 1000, 1, 4),
+        Token(TokenType.EOF, None, 1, 8),
+    ]
