@@ -23,6 +23,21 @@ class Expression(Node):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class AssignmentStatement(Statement):
+    """A simple ARS name binding with an unevaluated value expression."""
+
+    name: str
+    value: Expression
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ExpressionStatement(Statement):
+    """An ARS expression used in statement position."""
+
+    expression: Expression
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class MemberExpression(Expression):
     """An ARS member access with an unevaluated receiver."""
 

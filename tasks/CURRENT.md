@@ -1,51 +1,48 @@
-# TASK 024 — Parser: postfix calls and member access
+# TASK 025 — Parser: assignment and expression statements
 
 ## Goal
 
-Implement postfix expression parsing for ARS 0.0.1.
+Implement the first ARS statement grammar.
 
 This milestone adds:
 
+1. simple variable assignment statements:
+
 ```ars
-function(...)
-object.member
-object.method(...)
+name: expression
 ```
 
-and arbitrary postfix chaining such as:
+2. expression statements:
 
 ```ars
+expression
+```
+
+Examples:
+
+```ars
+value: 10
+result: value * 2
+timeout: config.timeout ?? 3s
+
 print("hello")
 target.ping()
-target.tcp(443).open()
-factory()(value)
-(config).timeout
 ```
 
-This is the final major expression-parser milestone before statement parsing begins.
+This task implements parsing of ONE statement at the current parser position.
 
-Implement:
+It does NOT implement:
 
-- `CallExpression`;
-- `MemberExpression`;
-- zero-argument calls;
-- one or more positional expression arguments;
-- chained calls;
-- chained member access;
-- call/member combinations;
-- postfix precedence above unary and all infix operators.
-
-Do NOT implement:
-
-- indexing;
-- list literals;
-- named/system flags such as `.timeout: 2s`;
-- keyword arguments;
-- assignment statements;
 - Program parsing;
-- blocks;
-- function declarations;
-- interpreter/runtime behavior.
+- automatic NEWLINE consumption;
+- blank-line handling;
+- INDENT/DEDENT blocks;
+- constant declarations;
+- `if`;
+- functions;
+- `return`;
+- loops;
+- interpreter execution.
 
 ---
 
@@ -56,13 +53,12 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- call/member/postfix/expression sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
-- relevant current parts of `docs/grammar/GRAMMAR.md`
+- statement/assignment sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- relevant parts of `docs/grammar/GRAMMAR.md`
 - `ars/tokens.py`
 - `ars/ast.py`
 - `ars/parser.py`
-- all current expression/parser tests
-- current AST tests
+- all current AST/parser tests
 
 Current implementation target remains:
 
@@ -70,50 +66,29 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-If the authoritative specification explicitly conflicts with a syntax decision below, report the conflict rather than silently inventing alternative behavior.
+Do not implement ARS 0.0.2 / 0.0.3 features.
 
 ---
 
-# Existing expression support
+# Existing parser status
 
-The parser currently supports:
+Expression parsing is now available for:
 
 ```text
-primary expressions
+primary
 grouping
-
-unary:
-    +
-    -
-    not
-
-arithmetic:
-    * / %
-    + -
-
-ranges:
-    ..
-    .. by ...
-
-comparisons:
-    =
-    !=
-    <
-    <=
-    >
-    >=
-    is
-    in
-
-logical:
-    and
-    or
-
-null coalescing:
-    ??
+postfix call/member
+unary
+arithmetic
+range
+comparison
+logical
+null coalescing
 ```
 
-Preserve all existing behavior.
+Preserve all existing expression behavior.
+
+This task builds the first statement layer ABOVE expression parsing.
 
 ---
 
@@ -122,1324 +97,1046 @@ Preserve all existing behavior.
 Add:
 
 ```text
-MemberExpression
-CallExpression
+AssignmentStatement
+ExpressionStatement
 ```
 
-to:
+Both derive from the existing:
 
 ```text
-ars/ast.py
+Statement
 ```
 
-Both derive from:
+base class.
+
+Do NOT make them Expressions.
+
+---
+
+# AssignmentStatement
+
+Implement conceptually:
+
+```python
+AssignmentStatement(
+    line: int,
+    column: int,
+    name: str,
+    value: Expression,
+)
+```
+
+Example:
+
+```ars
+value: 10
+```
+
+becomes:
 
 ```text
-Expression
+AssignmentStatement
+├── name = "value"
+└── value = NumberLiteral(10)
 ```
+
+---
+
+# Assignment target representation
+
+For this milestone an assignment target is a simple ARS identifier name.
+
+Store:
+
+```text
+name: str
+```
+
+rather than treating the binding target as an evaluated Identifier expression.
+
+This distinguishes:
+
+```ars
+value: expression
+```
+
+where `value` introduces/updates a binding,
+
+from:
+
+```ars
+value
+```
+
+where `value` is an Identifier expression lookup.
 
 Do NOT introduce:
 
 ```text
-MethodCallExpression
-FunctionCallExpression
-PropertyAccessExpression
-PostfixExpression
+LValue
+AssignmentTarget
+BindingPattern
 ```
 
-unless the existing AST architecture absolutely requires them.
-
-Composition of MemberExpression and CallExpression is sufficient.
+yet.
 
 ---
 
-# MemberExpression
+# Assignment source position
 
-Conceptual fields:
-
-```python
-line: int
-column: int
-object: Expression
-member: str
-```
+AssignmentStatement begins at the assigned identifier.
 
 Example:
 
 ```ars
-response.data
+value: 10
 ```
 
-becomes:
+if `value` starts at:
 
 ```text
-MemberExpression
-├── object = Identifier("response")
-└── member = "data"
+line 1, column 1
 ```
+
+the AssignmentStatement also starts there.
+
+Preserve exact case:
+
+```ars
+value: 1
+Value: 2
+VALUE: 3
+```
+
+remain distinct names.
+
+Do not normalize identifiers.
 
 ---
 
-# MemberExpression source position
+# Assignment syntax
 
-The entire member expression begins where its object begins.
-
-Example:
-
-```ars
-response.data
-```
-
-MemberExpression starts at the `r` in `response`.
-
-Example:
-
-```ars
--target.value
-```
-
-the MemberExpression representing `target.value` starts at `target`, while the surrounding UnaryExpression starts at `-`.
-
-Example:
-
-```ars
-(foo).bar
-```
-
-MemberExpression starts where the underlying `foo` expression begins.
-
-Use:
+Simple assignment syntax for TASK 025 is exactly:
 
 ```text
-object.line
-object.column
+IDENT COLON expression
 ```
 
-Do not use the DOT position.
+Examples:
+
+```ars
+value: 10
+name: "ars"
+enabled: true
+timeout: 3s
+usage: 92.5%
+result: a + b * 2
+selected: value ?? fallback
+ports: 1..10
+status: response.code
+```
+
+The right side may be any currently supported Expression.
 
 ---
 
-# Member name
+# IMPORTANT: `:` versus `=`
 
-After:
+ARS deliberately uses:
+
+```ars
+value: 10
+```
+
+for assignment/binding,
+
+and:
+
+```ars
+value = 10
+```
+
+for equality comparison.
+
+Therefore:
+
+```ars
+value: 10
+```
+
+must become:
 
 ```text
-DOT
+AssignmentStatement
 ```
 
-require:
+while:
+
+```ars
+value = 10
+```
+
+must become:
 
 ```text
-IDENT
+ExpressionStatement
+└── BinaryExpression(EQUAL)
 ```
 
-for this milestone.
+Do NOT treat `=` as assignment.
 
-Example:
-
-```ars
-response.data
-```
-
-stores:
-
-```python
-member="data"
-```
-
-Do not store the IDENT Token.
-
-Do not normalize case.
-
-These remain distinct:
-
-```ars
-response.data
-response.Data
-response.DATA
-```
+Do NOT introduce `==`.
 
 ---
 
-# Reserved words after DOT
+# Assignment detection
 
-Do NOT automatically convert arbitrary keyword tokens into member identifiers.
-
-If:
-
-```ars
-object.if
-```
-
-lexes with `IF` rather than IDENT, do not silently reinterpret it as a member name unless the authoritative ARS 0.0.1 specification explicitly permits keyword-named members.
-
-For this task, member syntax expects IDENT.
-
----
-
-# CallExpression
-
-Conceptual fields:
-
-```python
-line: int
-column: int
-callee: Expression
-arguments: tuple[Expression, ...]
-```
-
-Example:
-
-```ars
-print("hello")
-```
-
-becomes:
-
-```text
-CallExpression
-├── callee = Identifier("print")
-└── arguments
-    └── StringLiteral("hello")
-```
-
----
-
-# CallExpression source position
-
-A call begins where its callee begins.
-
-Example:
-
-```ars
-print("hello")
-```
-
-CallExpression begins at `print`.
-
-Example:
-
-```ars
-target.ping()
-```
-
-CallExpression begins at `target`, because its callee MemberExpression begins at `target`.
-
-Use:
-
-```text
-callee.line
-callee.column
-```
-
-Do not use LPAREN as the whole call position.
-
----
-
-# Arguments are immutable
-
-Follow the existing AST design.
-
-Preferred:
-
-```python
-arguments: tuple[Expression, ...]
-```
-
-Do not store a mutable shared list.
-
-Zero arguments:
-
-```ars
-ping()
-```
-
-becomes:
-
-```python
-arguments=()
-```
-
----
-
-# AST independence
-
-Neither new AST node may store:
-
-```text
-Token
-TokenType
-Parser
-Lexer
-runtime callables
-Python attribute objects
-Python function objects
-```
-
-The AST remains ARS-owned passive syntax data.
-
----
-
-# No execution behavior
-
-Do NOT add:
-
-```python
-call()
-invoke()
-evaluate()
-execute()
-getattr()
-```
-
-methods to AST nodes.
-
-Parser builds syntax only.
-
-The future interpreter will determine:
-
-- how names resolve;
-- how members resolve;
-- which objects are callable;
-- argument semantics;
-- runtime failures.
-
----
-
-# Postfix grammar
-
-Postfix operators apply after the initial prefix/primary/grouping expression.
+Use token lookahead.
 
 Conceptually:
 
 ```text
-parse prefix expression
-        ↓
-expression
-        ↓
-while postfix syntax follows:
-    "(" arguments? ")"   → CallExpression
-    "." IDENT            → MemberExpression
-        ↓
-repeat
+current == IDENT
+peek() == COLON
 ```
 
-This repetition is essential.
+means the statement is a simple AssignmentStatement.
+
+Do not parse an arbitrary expression first and then attempt to reinterpret it as an assignment target.
+
+The grammar is intentionally explicit.
 
 ---
 
-# Postfix precedence
+# Assignment target is IDENT only
 
-Postfix syntax binds tighter than unary and every current infix operator.
+For TASK 025 support only:
 
-Effective precedence:
-
-```text
-postfix call/member
-
-unary
-
-* / %
-
-+ -
-
-..
-
-= != < <= > >= is in
-
-and
-
-or
-
-??
+```ars
+name: value
 ```
 
-Postfix is now the tightest expression syntax.
+Do NOT implement:
+
+```ars
+response.code: 200
+```
+
+as member assignment.
+
+Do NOT implement:
+
+```ars
+factory(): value
+```
+
+or:
+
+```ars
+(thing): value
+```
+
+as assignments.
+
+Do NOT introduce generalized l-values.
+
+If the authoritative 0.0.1 specification explicitly requires assignable members, report that as an ambiguity/conflict rather than silently broadening this milestone.
 
 ---
 
-# Why postfix must bind tighter than unary
+# Constant declarations remain separate
 
 Source:
 
 ```ars
--target.value
+#timeout: 3s
 ```
 
-must parse conceptually as:
+uses:
 
 ```text
-UnaryExpression(MINUS)
-└── MemberExpression
-    ├── target
-    └── "value"
+CONSTANT_IDENT
 ```
 
-NOT:
+and does NOT belong to AssignmentStatement.
+
+Do NOT treat it as:
 
 ```text
-MemberExpression
-├── UnaryExpression(MINUS, target)
-└── "value"
+AssignmentStatement(name="timeout", ...)
 ```
 
-Likewise:
+TASK 026 will introduce a dedicated:
 
-```ars
--notify()
+```text
+ConstantDeclaration
 ```
 
-must mean unary minus applied to the CallExpression.
+AST node and parser branch.
 
-Parser performs no semantic type checking.
+For TASK 025, CONSTANT_IDENT at statement start remains unsupported and should produce ParserError.
 
 ---
 
-# Existing unary parser integration
+# ExpressionStatement
 
-Do not break the existing prefix-binding design.
+Add:
 
-The operand of a unary operator must be able to consume postfix expressions before returning.
+```text
+ExpressionStatement
+```
+
+conceptually:
+
+```python
+ExpressionStatement(
+    line: int,
+    column: int,
+    expression: Expression,
+)
+```
+
+Examples:
+
+```ars
+print("hello")
+target.ping()
+1 + 2
+value = 10
+```
+
+all may be syntactically represented as ExpressionStatement.
+
+---
+
+# ExpressionStatement position
+
+Use:
+
+```text
+expression.line
+expression.column
+```
+
+for the statement position.
+
+Example:
+
+```ars
+print("hello")
+```
+
+ExpressionStatement starts at `print`.
+
+---
+
+# Why allow arbitrary expression statements
+
+Parser is responsible for syntax, not whether an expression has useful side effects.
+
+Therefore even:
+
+```ars
+1 + 2
+```
+
+may parse as:
+
+```text
+ExpressionStatement(
+    BinaryExpression(ADD, ...)
+)
+```
+
+A future validator may decide whether useless pure-expression statements should be rejected or warned about.
+
+Do not add effect analysis to Parser.
+
+---
+
+# parse_statement()
+
+Add a parser method conceptually equivalent to:
+
+```python
+parse_statement() -> Statement
+```
+
+This becomes the statement-level parser entry point.
+
+TASK 025 does NOT add:
+
+```text
+parse_program()
+```
+
+yet.
+
+---
+
+# Statement dispatch
+
+Conceptually:
+
+```text
+parse_statement
+    ↓
+if current == IDENT and peek == COLON:
+    parse AssignmentStatement
+else:
+    parse ExpressionStatement
+```
+
+Later milestones will extend this dispatcher with branches for:
+
+```text
+CONSTANT_IDENT
+IF
+FUNC
+RETURN
+FOR
+LOOP
+BREAK
+CONTINUE
+...
+```
+
+Do not add those branches now.
+
+---
+
+# Assignment parsing
+
+Conceptually:
+
+```text
+consume IDENT
+consume COLON
+parse_expression()
+construct AssignmentStatement
+```
+
+Use existing cursor helpers and ParserError infrastructure.
+
+Do not manually duplicate token traversal.
+
+---
+
+# Assignment RHS
+
+The RHS is a complete currently supported expression.
+
+Examples:
+
+```ars
+value: 1 + 2 * 3
+```
+
+```ars
+enabled: a = b or ready
+```
+
+```ars
+timeout: config.timeout ?? 3s
+```
+
+```ars
+ports: 1..100 by 2
+```
+
+```ars
+state: target.status()
+```
+
+All should parse using the already completed expression parser.
+
+---
+
+# Empty assignment RHS
+
+Source:
+
+```ars
+value:
+```
+
+must fail.
+
+If EOF follows COLON:
+
+```text
+ParserError at EOF
+```
+
+If NEWLINE follows COLON:
+
+```text
+ParserError at NEWLINE
+```
+
+Do not create an assignment with:
+
+```text
+value=None
+```
+
+Do not synthesize NullLiteral.
+
+---
+
+# NEWLINE is a statement boundary
+
+TASK 025 does NOT consume NEWLINE.
+
+After successfully parsing a statement from:
+
+```ars
+value: 10
+```
+
+with token stream:
+
+```text
+IDENT COLON NUMBER NEWLINE EOF
+```
+
+`parse_statement()` must leave:
+
+```text
+NEWLINE
+```
+
+as current.
+
+NEWLINE consumption belongs to Program/statement-list parsing in a later milestone.
+
+---
+
+# EOF is also a statement boundary
+
+Source with no trailing newline:
+
+```ars
+value: 10
+```
+
+may end:
+
+```text
+IDENT COLON NUMBER EOF
+```
+
+This is a valid single statement.
+
+After parsing:
+
+```text
+current == EOF
+```
+
+---
+
+# Statement boundary validation
+
+Although TASK 025 does not consume NEWLINE/EOF, a successfully parsed statement must end at a valid statement boundary.
+
+For this milestone valid boundaries are:
+
+```text
+NEWLINE
+EOF
+```
+
+After parsing the statement contents, if current is another token, raise ParserError.
+
+This prevents partial expressions from being silently accepted as complete statements.
+
+---
+
+# Why statement boundary validation matters
+
+Expression parsing intentionally allows partial parsing so that larger grammar constructs can compose.
 
 For example:
 
 ```ars
-not target.ready
+values[0]
 ```
 
-should syntactically become:
+currently parses expression:
 
 ```text
-UnaryExpression(NOT)
-└── MemberExpression
-    ├── target
-    └── "ready"
+Identifier("values")
 ```
 
-Do not add special cases only for these examples.
+and leaves:
 
-Integrate postfix parsing cleanly into the existing expression pipeline.
+```text
+LBRACKET
+```
+
+because indexing is unsupported.
+
+At statement level this must NOT silently become a valid:
+
+```text
+ExpressionStatement(Identifier("values"))
+```
+
+with unconsumed `[0]`.
+
+Instead:
+
+```text
+parse_statement()
+```
+
+should report unexpected trailing syntax at LBRACKET.
 
 ---
 
-# Call syntax
+# Assignment boundary validation
 
-Support:
-
-```ars
-name()
-name(value)
-name(a, b)
-name(a, b, c)
-```
-
-Arguments are normal ARS expressions.
-
-Therefore these should parse:
+Likewise:
 
 ```ars
-f(1 + 2)
-f(a = b)
-f(1..10)
-f(value ?? fallback)
-f(not ready)
+value: 10 20
 ```
 
-Parser does no argument type validation.
+must fail because after parsing RHS `10`, the next NUMBER is not NEWLINE/EOF.
+
+Do not silently accept the first part.
 
 ---
 
-# Zero argument call
+# Unsupported generalized assignment
+
+Example:
+
+```ars
+response.code: 200
+```
+
+Current expression parsing can consume:
+
+```text
+response.code
+```
+
+and then encounter COLON.
+
+Since member assignments are not supported by TASK 025, `parse_statement()` must fail at COLON.
+
+Do not return ExpressionStatement(response.code) while leaving COLON behind.
+
+---
+
+# Unsupported chained colon
 
 Source:
 
 ```ars
-ping()
+a: b: c
 ```
 
-must produce:
+must fail.
 
-```text
-CallExpression
-├── callee = Identifier("ping")
-└── arguments = ()
-```
+Process:
+
+1. recognize assignment `a:`;
+2. RHS parser reads Identifier `b`;
+3. current becomes COLON;
+4. statement-boundary validation rejects it.
+
+Do not create nested assignments.
+
+Colon is not an expression operator.
 
 ---
 
-# One argument
+# Expression equality statement
+
+Source:
+
+```ars
+value = 10
+```
+
+must parse the full equality expression because EQ is already a supported infix operator.
+
+Then wrap it:
+
+```text
+ExpressionStatement
+└── BinaryExpression(EQUAL)
+```
+
+Current must end at NEWLINE or EOF.
+
+---
+
+# Function call statement
+
+Critical case:
 
 ```ars
 print("hello")
 ```
 
-must produce one StringLiteral argument.
+must become:
 
----
-
-# Multiple arguments
-
-```ars
-connect(host, 443, 3s)
+```text
+ExpressionStatement
+└── CallExpression
+    ├── callee = Identifier("print")
+    └── arguments = ("hello",)
 ```
 
-must produce three arguments in exact source order.
+No special PrintStatement.
+
+`print` is just an ordinary call at Parser level.
 
 ---
 
-# Argument order
-
-Argument ordering must be deterministic and preserved exactly.
-
-Do not use sets or dictionaries.
-
----
-
-# Full expressions as arguments
-
-Comma terminates the current argument expression at the call-grammar level.
+# Member call statement
 
 Example:
-
-```ars
-f(1 + 2, a ?? fallback, 1..10)
-```
-
-must produce exactly three arguments:
-
-```text
-ADD(1, 2)
-NullCoalesceExpression(a, fallback)
-RangeExpression(1, 10)
-```
-
-The Pratt parser should naturally stop at COMMA because COMMA is not an expression infix operator.
-
----
-
-# Nested calls
-
-Support:
-
-```ars
-outer(inner(10))
-```
-
-Expected conceptually:
-
-```text
-CallExpression outer
-└── arguments
-    └── CallExpression inner
-        └── 10
-```
-
----
-
-# Calling call results
-
-Because calls are generic postfix expressions, support:
-
-```ars
-factory()(value)
-```
-
-Conceptually:
-
-```text
-CallExpression
-├── callee = CallExpression
-│   ├── callee = Identifier("factory")
-│   └── arguments = ()
-└── arguments
-    └── Identifier("value")
-```
-
-Do not restrict callee to Identifier.
-
----
-
-# Grouped callee
-
-This should also parse:
-
-```ars
-(factory)(value)
-```
-
-Grouping returns the inner expression; the following call postfix applies to it.
-
-No GroupingExpression node is introduced.
-
----
-
-# Member access
-
-Support:
-
-```ars
-response.data
-target.host
-config.timeout
-```
-
-MemberExpression may wrap any expression.
-
-Do not require the object to be Identifier.
-
----
-
-# Chained member access
-
-Support:
-
-```ars
-response.data.value
-```
-
-Conceptually:
-
-```text
-MemberExpression
-├── object = MemberExpression
-│   ├── response
-│   └── "data"
-└── "value"
-```
-
-Chaining is left-to-right.
-
----
-
-# Call after member
-
-Support:
 
 ```ars
 target.ping()
 ```
 
-Conceptually:
+must become:
 
 ```text
-CallExpression
-└── callee = MemberExpression
-    ├── target
-    └── "ping"
+ExpressionStatement
+└── CallExpression
+    └── MemberExpression(...)
 ```
 
-Do NOT add MethodCallExpression.
+Do not create MethodCallStatement.
 
 ---
 
-# Member after call
+# Network-shaped expression statement
 
-Support:
-
-```ars
-load().status
-```
-
-Conceptually:
-
-```text
-MemberExpression
-├── object = CallExpression(load, ())
-└── "status"
-```
-
----
-
-# Complex postfix chain
-
-Critical ARS case:
+Now this realistic ARS-shaped syntax can be represented as one statement:
 
 ```ars
 target.tcp(443).open()
 ```
 
-must parse through repeated postfix construction.
+The statement layer simply wraps the existing expression AST.
 
-Conceptually:
-
-```text
-CallExpression
-└── callee = MemberExpression
-    ├── object = CallExpression
-    │   ├── callee = MemberExpression
-    │   │   ├── object = Identifier("target")
-    │   │   └── member = "tcp"
-    │   └── arguments
-    │       └── NumberLiteral(443)
-    └── member = "open"
-```
-
-Do not special-case network method names.
-
-`tcp`, `open`, `ping` are ordinary member names at Parser level.
+Do not introduce network semantics.
 
 ---
 
-# Longer chain
+# Expression statement with null coalescing
 
-The parser architecture should naturally support:
-
-```ars
-a.b().c.d(1, 2).e()
-```
-
-No fixed chain-length limit.
-
-Do not hard-code a maximum number of postfix operations.
-
----
-
-# Postfix and arithmetic
-
-Source:
-
-```ars
-a.value + b.value * 2
-```
-
-must parse with MemberExpressions as arithmetic operands.
-
-Postfix binds before arithmetic.
-
----
-
-# Postfix and comparison
-
-Source:
-
-```ars
-response.code = 200
-```
-
-can now parse completely:
-
-```text
-EQUAL
-├── MemberExpression(response, "code")
-└── 200
-```
-
-Remember `=` is equality, not assignment.
-
----
-
-# Postfix and logical operators
-
-Example:
-
-```ars
-target.ready and target.healthy
-```
-
-must build member expressions before AND.
-
----
-
-# Postfix and null coalescing
-
-A previously incomplete realistic ARS expression can now parse:
+This may parse syntactically:
 
 ```ars
 config.timeout ?? 3s
 ```
 
-Expected:
+as an ExpressionStatement wrapping NullCoalesceExpression.
 
-```text
-NullCoalesceExpression
-├── MemberExpression(config, "timeout")
-└── DurationLiteral("3s")
-```
+Parser does not decide whether that has useful side effects.
 
 ---
 
-# Postfix and ranges
-
-Postfix endpoints now work:
-
-```ars
-config.start..config.end
-```
-
-Expected RangeExpression with MemberExpression start/end.
-
-Calls may also be range endpoints:
-
-```ars
-start()..end()
-```
-
-Do not execute either call.
-
----
-
-# Membership with calls
+# Assignment with call RHS
 
 Example:
 
 ```ars
-port in target.ports()
+result: target.ping()
 ```
 
-may parse syntactically.
-
-No runtime type validation.
+must parse as AssignmentStatement whose value is CallExpression.
 
 ---
 
-# Calls in arguments
+# Assignment with member RHS
 
-Support:
+Example:
 
 ```ars
-send(resolve(host), port)
+status: response.code
 ```
 
-and nested member/call argument expressions.
+must parse.
 
 ---
 
-# Empty argument list
+# Assignment with range RHS
 
-After LPAREN, if current token is RPAREN:
+Example:
+
+```ars
+ports: 1..65535
+```
+
+must parse.
+
+---
+
+# Assignment with range step
+
+```ars
+ports: 1..100 by 2
+```
+
+must parse.
+
+---
+
+# Assignment with comparison RHS
+
+Example:
+
+```ars
+healthy: status = 200
+```
+
+This is syntactically:
 
 ```text
-arguments = ()
+AssignmentStatement
+├── name = "healthy"
+└── value = BinaryExpression(EQUAL)
 ```
 
-consume RPAREN and finish call.
-
-Do not call parse_expression() on RPAREN.
+Do not confuse the inner `=` with assignment.
 
 ---
 
-# Argument parsing algorithm
+# Assignment with logical RHS
 
-Conceptually:
+```ars
+healthy: ready and connected
+```
+
+must parse normally.
+
+---
+
+# Assignment with unary RHS
+
+```ars
+disabled: not enabled
+```
+
+must parse normally.
+
+---
+
+# Assignment with grouped RHS
+
+```ars
+result: (1 + 2) * 3
+```
+
+must parse normally.
+
+---
+
+# No implicit declaration semantics in Parser
+
+Whether:
+
+```ars
+value: 10
+```
+
+creates a new variable or replaces an existing variable is NOT parser responsibility.
+
+Parser only produces AssignmentStatement.
+
+Scope semantics belong to the interpreter/validator.
+
+---
+
+# No mutability/constant checks
+
+Parser does not know whether:
+
+```ars
+timeout: 10
+```
+
+attempts to overwrite a constant.
+
+Do not perform scope lookup.
+
+Constant rules will be enforced later.
+
+---
+
+# Empty statement
+
+Calling `parse_statement()` when current is:
 
 ```text
-consume LPAREN
-
-if current is RPAREN:
-    consume RPAREN
-    arguments = ()
-else:
-    parse expression
-    while COMMA:
-        consume COMMA
-        parse another expression
-
-    require RPAREN
+NEWLINE
 ```
 
-Use existing:
+must NOT silently skip the newline.
+
+TASK 027 Program parsing will own blank/newline handling.
+
+For TASK 025, NEWLINE is not itself a Statement.
+
+Raise ParserError if parse_statement is explicitly called at NEWLINE.
+
+---
+
+# EOF is not a statement
+
+Likewise, calling:
+
+```python
+parse_statement()
+```
+
+while already at EOF must raise ParserError rather than returning:
 
 ```text
-match()
-expect()
-ParserError
+None
+EmptyStatement
 ```
 
-where appropriate.
+Program parsing will determine that EOF means no more statements.
 
 ---
 
-# Trailing comma
+# INDENT/DEDENT are not statements
 
-Unless the authoritative ARS 0.0.1 specification explicitly permits trailing commas in call argument lists, do NOT accept:
-
-```ars
-f(1,)
-```
-
-for this milestone.
-
-After COMMA, another expression is required.
-
-Thus:
-
-```ars
-f(1,)
-```
-
-should fail at RPAREN.
-
-Do not silently add trailing-comma grammar.
-
----
-
-# Leading comma
-
-Source:
-
-```ars
-f(,1)
-```
-
-must fail at COMMA because COMMA cannot begin an expression.
-
----
-
-# Double comma
-
-Source:
-
-```ars
-f(1,,2)
-```
-
-must fail at the second COMMA.
-
----
-
-# Missing comma
-
-Source:
-
-```ars
-f(1 2)
-```
-
-must fail when call parsing expects:
+Calling parse_statement at:
 
 ```text
-COMMA
-or
-RPAREN
+INDENT
+DEDENT
 ```
 
-and encounters the second NUMBER.
+must fail.
 
-Do not silently treat adjacent expressions as arguments.
+Block parsing will own these tokens later.
+
+Do not skip them automatically.
 
 ---
 
-# Missing RPAREN
+# Keywords remain unsupported statement starts
 
-Source:
+For TASK 025 these remain unsupported:
+
+```text
+IF
+ELIF
+ELSE
+FUNC
+RETURN
+FOR
+LOOP
+BREAK
+CONTINUE
+COLLECT
+EXCEPT
+WHEN
+```
+
+Do not accidentally turn them into expression statements.
+
+Their primary parsing already fails, and that is correct until their statement milestones.
+
+---
+
+# Constant declaration remains unsupported
+
+Again:
 
 ```ars
-f(1
+#timeout: 3s
 ```
 
-must raise ParserError at EOF while requiring RPAREN.
+must not parse as AssignmentStatement.
+
+TASK 026 handles it.
 
 ---
 
-# Missing RPAREN with multiple args
+# Named/system flags remain unsupported
 
-```ars
-f(1, 2
-```
-
-must likewise fail at EOF.
-
----
-
-# Empty/incomplete call
-
-Source:
-
-```ars
-f(
-```
-
-must fail at EOF.
-
-Do not create an incomplete CallExpression.
-
----
-
-# NEWLINE in argument list
-
-Do NOT introduce a new general implicit-line-continuation policy in this milestone.
-
-Existing NEWLINE tokens remain visible.
-
-Unless the authoritative ARS 0.0.1 specification explicitly requires multiline call arguments now, keep this milestone focused on single-line call argument syntax.
-
-Thus a physical NEWLINE encountered where an argument or closing RPAREN is required may produce ParserError.
-
-Do not globally skip NEWLINE inside Parser.
-
-If current specification clearly defines multiline call formatting, implement only the smallest delimiter-local handling required and report that decision explicitly.
-
----
-
-# Member access errors
-
-These are invalid:
-
-```ars
-response.
-```
-
-```ars
-response.()
-```
-
-After DOT, require IDENT.
-
-Missing member at EOF must raise ParserError.
-
-LPAREN immediately after DOT must raise ParserError.
-
----
-
-# Member access does not consume invalid member
-
-Use existing `expect(TokenType.IDENT, ...)` semantics.
-
-Do not create an empty member string.
-
----
-
-# DOT at expression start
-
-Source:
-
-```ars
-.member
-```
-
-must NOT become MemberExpression.
-
-Member access is postfix and requires a left expression.
-
-DOT remains invalid as an ordinary expression-start token.
-
-This is especially important because future ARS named/system flags use forms such as:
+Do not implement statements or expressions beginning:
 
 ```ars
 .timeout: 2s
 .critical
 ```
 
-Those are NOT implemented by this task and must not be confused with member access.
+Leading DOT remains unsupported without a member receiver.
 
 ---
 
-# Named/system flags are out of scope
+# No statement terminator token consumption
 
-Do NOT implement call syntax such as:
-
-```ars
-request(.timeout: 2s)
-```
-
-or:
-
-```ars
-scan(.critical)
-```
-
-during this task.
-
-ARS `.flag` syntax has a separate grammatical role.
-
-Do not reinterpret a leading DOT as an implicit member of some hidden receiver.
-
----
-
-# Member assignment remains out of scope
-
-Source such as:
-
-```ars
-response.code: 200
-```
-
-belongs to future statement grammar.
-
-This task only parses:
-
-```ars
-response.code
-```
-
-as an expression.
-
----
-
-# Indexing remains unsupported
-
-Do NOT implement:
-
-```ars
-values[0]
-response["data"]
-```
-
-LBRACKET is not a postfix operator in TASK 024.
-
-Example:
-
-```ars
-values[0]
-```
-
-may parse Identifier("values") and leave LBRACKET current.
-
-Do not add IndexExpression.
-
----
-
-# List literals remain unsupported
-
-Do not add:
-
-```ars
-[1, 2, 3]
-```
-
-as a primary expression.
-
-This milestone concerns calls/member access only.
-
----
-
-# Postfix composition algorithm
-
-A clean structure is conceptually:
+Do NOT consume:
 
 ```text
-_parse_prefix()
-    ↓
-base expression
-    ↓
-_parse_postfix(base)
-    ↓
-possibly chained expression
+NEWLINE
+EOF
 ```
 
-or equivalent integration into the Pratt parser.
+as part of AssignmentStatement or ExpressionStatement.
 
-The important requirement is that postfix processing happens before lower-precedence infix operators consume the resulting expression.
+EOF cannot really be consumed past itself anyway; maintain current cursor behavior.
 
-Do not rewrite the whole parser if a small extension suffices.
+The future statement-list parser needs ownership of separators.
 
 ---
 
-# Recommended postfix loop
+# No semicolon support
 
-Conceptually:
-
-```python
-expression = parse_prefix_base()
-
-while True:
-    if current is LPAREN:
-        expression = parse_call(expression)
-        continue
-
-    if current is DOT:
-        expression = parse_member(expression)
-        continue
-
-    break
-```
-
-Then the normal infix Pratt loop operates on the completed postfix expression.
-
-Exact structure may differ according to existing parser code.
-
----
-
-# Postfix with unary implementation
-
-Be careful with the existing unary recursion.
-
-Required parse:
+Do not introduce:
 
 ```ars
--target.ping()
+a: 1; b: 2
 ```
 
-must result in:
+ARS currently uses NEWLINE/indentation structure.
+
+No SEMICOLON token exists.
+
+---
+
+# AST immutability
+
+Follow current AST conventions.
+
+AssignmentStatement and ExpressionStatement should be immutable value objects if the rest of AST is frozen.
+
+No execution methods.
+
+---
+
+# AST independence
+
+Do NOT store:
 
 ```text
-UnaryExpression(MINUS)
-└── CallExpression
-    └── MemberExpression(target, "ping")
+Token
+TokenType
+Parser
+Lexer
+scope
+runtime value
 ```
 
-This is a critical precedence test.
+inside statements.
 
----
-
-# Grouping plus postfix
-
-These should work:
-
-```ars
-(target).ping()
-(target.ping)()
-(factory())()
-```
-
-Grouping remains syntax-only.
-
----
-
-# Literal postfix syntax
-
-Parser should not perform type validation.
-
-Therefore if the token grammar permits it, syntax such as:
-
-```ars
-"hello".length
-```
-
-may construct a MemberExpression.
-
-Likewise:
-
-```ars
-1(2)
-```
-
-may syntactically construct a CallExpression.
-
-Whether those operations are valid is future validator/interpreter responsibility.
-
-Do not hard-code type restrictions into Parser.
-
----
-
-# Function call versus grouping
-
-Distinguish by parser position.
-
-At expression start:
-
-```ars
-(10)
-```
-
-is grouping.
-
-After an already parsed expression:
-
-```ars
-f(10)
-```
-
-LPAREN is call postfix syntax.
-
-No lexer distinction is required.
-
----
-
-# Call argument source positions
-
-Each argument retains the positions from its own AST expression.
-
-CallExpression begins at its callee.
-
-No argument-span/end-span machinery is required.
-
----
-
-# Member name source position
-
-For this milestone MemberExpression stores only:
-
-```text
-object
-member string
-```
-
-Do not add:
-
-```text
-member_line
-member_column
-```
-
-unless the existing AST diagnostic design already explicitly requires it.
-
-The overall node's start position is sufficient for the current AST foundation.
-
----
-
-# No method binding semantics
-
-`target.ping()` is syntactically:
-
-```text
-CallExpression(
-    callee=MemberExpression(target, "ping"),
-    arguments=()
-)
-```
-
-Parser does NOT decide:
-
-- whether `ping` exists;
-- whether it is callable;
-- what `self` means;
-- how target is passed;
-- whether the member is a property or method.
-
-Those are runtime semantics.
-
----
-
-# No safe-navigation operator
-
-Do NOT invent:
-
-```text
-?.
-```
-
-or similar optional chaining.
-
-Bare `?` remains unsupported by lexer.
-
----
-
-# No keyword arguments
-
-Do not implement Python-style:
-
-```ars
-connect(port = 443)
-```
-
-as keyword arguments.
-
-Within ARS expression grammar `=` is equality.
-
-If used inside a call argument:
-
-```ars
-f(a = b)
-```
-
-it is an equality BinaryExpression argument.
-
-Do not reinterpret it.
-
----
-
-# No named ARS flags yet
-
-Likewise do not interpret:
-
-```ars
-f(.timeout: 3s)
-```
-
-as a normal positional expression.
-
-Named/system flags will get their own explicit grammar later.
+AssignmentStatement stores syntax data only.
 
 ---
 
@@ -1448,409 +1145,394 @@ Named/system flags will get their own explicit grammar later.
 Add focused tests, preferably:
 
 ```text
-tests/ast/test_postfix_expressions.py
-tests/parser/test_postfix_expressions.py
+tests/ast/test_statement_foundation.py
+tests/parser/test_assignment_expression_statements.py
 ```
 
 or equivalent current organization.
 
-Do not remove existing expression tests.
+Do not remove any expression tests.
 
 ---
 
-# AST tests — MemberExpression
+# AST tests — AssignmentStatement
 
 Verify:
 
-- derives from Expression/Node;
-- stores object;
-- stores exact member spelling;
-- line/column equal object start;
-- structurally equal nodes compare equal;
-- immutability remains intact.
+- subclass of Statement/Node;
+- exact name retained;
+- value retained;
+- source position retained;
+- structural equality;
+- immutability.
 
 ---
 
-# AST tests — CallExpression
+# AST tests — ExpressionStatement
 
 Verify:
 
-- derives from Expression/Node;
-- stores callee;
-- stores arguments tuple;
-- zero arguments uses `()`;
-- argument order preserved;
-- line/column equal callee start;
-- equality/immutability remain consistent.
+- subclass of Statement/Node;
+- expression retained;
+- source position retained;
+- structural equality;
+- immutability.
 
 ---
 
-# Parser test — simple member
+# Parser test — simple assignment
 
 ```ars
-response.data
+value: 10
 ```
 
-must return MemberExpression.
+must return AssignmentStatement.
 
 ---
 
-# Parser test — chained member
+# Parser test — string assignment
 
 ```ars
-response.data.value
+name: "ARS"
 ```
-
-must produce nested MemberExpressions.
 
 ---
 
-# Parser test — zero-arg call
+# Parser test — boolean assignment
 
 ```ars
-ping()
+enabled: true
 ```
-
-must return CallExpression with zero arguments.
 
 ---
 
-# Parser test — one argument
+# Parser test — duration assignment
+
+```ars
+timeout: 3s
+```
+
+---
+
+# Parser test — percentage assignment
+
+```ars
+usage: 92.5%
+```
+
+---
+
+# Parser test — arithmetic RHS
+
+```ars
+result: 1 + 2 * 3
+```
+
+must preserve arithmetic AST precedence.
+
+---
+
+# Parser test — call RHS
+
+```ars
+result: target.ping()
+```
+
+---
+
+# Parser test — member RHS
+
+```ars
+status: response.code
+```
+
+---
+
+# Parser test — range RHS
+
+```ars
+ports: 1..65535
+```
+
+---
+
+# Parser test — coalescing RHS
+
+```ars
+timeout: config.timeout ?? 3s
+```
+
+---
+
+# Parser test — comparison RHS
+
+```ars
+healthy: status = 200
+```
+
+must be AssignmentStatement containing BinaryExpression(EQUAL).
+
+---
+
+# Parser test — exact assignment name
+
+Check case preservation for:
+
+```ars
+value: 1
+Value: 1
+VALUE: 1
+```
+
+---
+
+# Parser test — expression statement call
 
 ```ars
 print("hello")
 ```
 
----
-
-# Parser test — multiple arguments
-
-```ars
-connect(host, 443, 3s)
-```
-
-must preserve all three arguments in order.
+must return ExpressionStatement.
 
 ---
 
-# Parser test — expression arguments
-
-```ars
-f(1 + 2, value ?? fallback, 1..10)
-```
-
-must produce three complete argument AST expressions.
-
----
-
-# Parser test — nested calls
-
-```ars
-outer(inner(10))
-```
-
----
-
-# Parser test — call result called again
-
-```ars
-factory()(value)
-```
-
-must produce nested CallExpressions.
-
----
-
-# Parser test — member call
+# Parser test — member call expression statement
 
 ```ars
 target.ping()
 ```
 
-must use composition:
-
-```text
-CallExpression(MemberExpression(...))
-```
-
-not MethodCallExpression.
-
 ---
 
-# Parser test — member after call
-
-```ars
-load().status
-```
-
----
-
-# Parser test — critical chain
+# Parser test — chained postfix expression statement
 
 ```ars
 target.tcp(443).open()
 ```
 
-verify exact nested structure.
+---
+
+# Parser test — arbitrary pure expression statement
+
+```ars
+1 + 2
+```
+
+may parse syntactically as ExpressionStatement.
+
+No effect validation.
 
 ---
 
-# Parser test — longer chain
+# Parser test — equality is not assignment
+
+Critical test:
 
 ```ars
-a.b().c.d(1, 2).e()
+value = 10
 ```
 
-verify the parser can repeatedly compose postfix operations.
+must produce:
+
+```text
+ExpressionStatement
+└── BinaryExpression(EQUAL)
+```
+
+NOT AssignmentStatement.
 
 ---
 
-# Postfix precedence with unary
+# Parser test — colon assignment versus equality
+
+Compare AST categories for:
 
 ```ars
--target.value
-```
-
-must have MemberExpression inside UnaryExpression.
-
-Test also:
-
-```ars
--target.ping()
-```
-
----
-
-# Postfix precedence with arithmetic
-
-```ars
-a.value + b.value * 2
-```
-
-must preserve normal arithmetic precedence after member parsing.
-
----
-
-# Postfix with comparison
-
-```ars
-response.code = 200
-```
-
-must have MemberExpression on equality left side.
-
----
-
-# Postfix with logical
-
-```ars
-target.ready and target.healthy
-```
-
----
-
-# Postfix with null coalescing
-
-```ars
-config.timeout ?? 3s
-```
-
-must now parse fully.
-
----
-
-# Postfix with range
-
-```ars
-config.start..config.end
-```
-
-must produce MemberExpressions as range endpoints.
-
-Test:
-
-```ars
-start()..end()
-```
-
-as well.
-
----
-
-# Grouped postfix
-
-Test:
-
-```ars
-(target).ping()
+value: 10
 ```
 
 and:
 
 ```ars
-(factory)(value)
+value = 10
 ```
+
+They must be unambiguously different.
 
 ---
 
-# Leading DOT rejected
+# Parser test — NEWLINE remains current
+
+Use real source:
 
 ```ars
-.member
+value: 10
+next: 20
 ```
 
-must fail as an expression start.
+Call parse_statement ONCE.
 
-Do not turn it into MemberExpression.
+After first statement, current must be NEWLINE.
+
+Do not parse the second statement in this task.
 
 ---
 
-# Missing member
+# Parser test — expression statement NEWLINE remains current
+
+Same principle for:
 
 ```ars
-response.
+print("hello")
+next
 ```
 
-must raise ParserError.
+After one parse_statement call, current is NEWLINE.
 
 ---
 
-# Invalid member token
+# Parser test — EOF boundary
+
+Source with no final newline:
 
 ```ars
-response.()
+value: 10
 ```
 
-must raise ParserError.
+must parse successfully and leave EOF current.
 
 ---
 
-# Empty call
+# Parser test — missing assignment RHS EOF
 
 ```ars
-f()
+value:
 ```
 
-must succeed.
+with EOF must raise ParserError.
 
 ---
 
-# Leading comma
+# Parser test — missing assignment RHS NEWLINE
+
+Physical:
 
 ```ars
-f(,1)
+value:
+next
+```
+
+must fail at NEWLINE.
+
+Do not continue RHS onto the next physical statement.
+
+---
+
+# Parser test — malformed trailing expression
+
+```ars
+value: 10 20
+```
+
+must fail at the second NUMBER because it is not a statement boundary.
+
+---
+
+# Parser test — member assignment unsupported
+
+```ars
+response.code: 200
+```
+
+must raise ParserError at COLON.
+
+Do not create generalized assignment.
+
+---
+
+# Parser test — chained colon unsupported
+
+```ars
+a: b: c
 ```
 
 must fail.
 
 ---
 
-# Trailing comma
-
-Unless specification explicitly allows it:
-
-```ars
-f(1,)
-```
-
-must fail.
-
----
-
-# Double comma
-
-```ars
-f(1,,2)
-```
-
-must fail.
-
----
-
-# Missing comma
-
-```ars
-f(1 2)
-```
-
-must fail.
-
----
-
-# Missing RPAREN
-
-```ars
-f(1
-```
-
-must fail at EOF.
-
----
-
-# Incomplete empty call
-
-```ars
-f(
-```
-
-must fail at EOF.
-
----
-
-# Nested missing RPAREN
-
-```ars
-outer(inner(1)
-```
-
-must produce ParserError rather than raw IndexError.
-
----
-
-# Indexing remains unsupported
+# Parser test — indexing cannot hide trailing syntax
 
 ```ars
 values[0]
 ```
 
-must not produce IndexExpression.
+must NOT become a successful ExpressionStatement while LBRACKET remains.
 
-Verify the parser leaves LBRACKET current after the currently supported expression.
-
----
-
-# Named flag remains unsupported
-
-A leading:
-
-```text
-DOT
-```
-
-inside an argument position must not magically become member syntax without a left receiver.
-
-Do not implement `.timeout` flags.
+parse_statement must reject the unsupported trailing syntax.
 
 ---
 
-# Lexer → Parser → AST integration
-
-Use the real Lexer for representative expressions:
+# Parser test — CONSTANT_IDENT unsupported
 
 ```ars
+#timeout: 3s
+```
+
+must raise ParserError in TASK 025.
+
+Do not implement TASK 026 early.
+
+---
+
+# Parser test — NEWLINE is not a statement
+
+Calling parse_statement with NEWLINE current must raise ParserError.
+
+---
+
+# Parser test — EOF is not a statement
+
+Calling parse_statement at EOF must raise ParserError.
+
+---
+
+# Parser test — INDENT/DEDENT are not statements
+
+Verify both are rejected as direct statement starts.
+
+---
+
+# Keyword statements not implemented
+
+At minimum verify one or more:
+
+```ars
+if
+func
+return
+```
+
+do not accidentally become ExpressionStatement.
+
+---
+
+# Real Lexer → Parser → AST integration
+
+Use actual Lexer input for representative cases:
+
+```ars
+value: 10
+result: value * 2
+timeout: config.timeout ?? 3s
+ports: 1..100 by 2
+healthy: response.code = 200
 print("hello")
 target.ping()
 target.tcp(443).open()
-response.data
-response.code = 200
-config.timeout ?? 3s
-config.start..config.end
-start()..end()
-f(1 + 2, value ?? fallback, 1..10)
--target.ping()
+value = 10
 ```
 
-Verify the complete path:
+Verify:
 
 ```text
 SOURCE
@@ -1859,34 +1541,24 @@ LEXER
  ↓
 TOKENS
  ↓
-PRATT + POSTFIX PARSER
+parse_statement()
  ↓
-AST
+AssignmentStatement / ExpressionStatement
 ```
 
 ---
 
-# Existing regression
+# Existing expression regression
 
-Run every existing:
+All completed expression parser tests must stay green.
 
-```text
-lexer
-AST
-cursor
-primary
-grouping
-unary
-arithmetic
-comparison
-logical
-null-coalescing
-range
-```
+`parse_expression()` remains usable independently and keeps its previous partial-expression behavior.
 
-test.
+Do NOT make `parse_expression()` itself require NEWLINE/EOF.
 
-Do not alter their expected semantics merely to simplify postfix implementation.
+Statement boundary validation belongs only to `parse_statement()`.
+
+This distinction is important.
 
 ---
 
@@ -1898,7 +1570,7 @@ Run:
 python -m pytest
 ```
 
-All tests must remain green.
+All lexer, AST, cursor, expression, postfix, range, coalescing, comparison, arithmetic, and unary tests must remain green.
 
 ---
 
@@ -1906,32 +1578,33 @@ All tests must remain green.
 
 Do NOT implement:
 
-- IndexExpression;
-- `[]` postfix indexing;
-- list literals;
-- dictionaries;
-- named/system `.flags`;
-- keyword arguments;
-- trailing commas unless explicitly required by the current specification;
-- Program parsing;
-- statement parsing;
-- assignments;
-- constant declarations;
-- NEWLINE statement handling;
+- ConstantDeclaration;
+- Program;
+- parse_program();
+- statement lists;
+- automatic NEWLINE skipping;
+- blank lines;
 - INDENT/DEDENT blocks;
-- functions;
+- member assignment;
+- indexing;
+- lists;
+- function declarations;
 - return;
 - if;
+- elif;
+- else;
 - for;
 - loop;
+- break;
+- continue;
 - collect;
 - except;
 - when;
 - validator;
+- scope semantics;
 - interpreter;
-- runtime;
-- member resolution;
-- call execution.
+- runtime execution;
+- built-in print execution.
 
 Do not implement the next milestone.
 
@@ -1941,28 +1614,26 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. MemberExpression exists.
-2. CallExpression exists.
-3. AST nodes remain lexer/runtime independent.
-4. simple member access parses.
-5. chained member access parses.
-6. zero/multi-argument calls parse.
-7. arguments are full expressions.
-8. nested calls parse.
-9. calls can apply to arbitrary expression results.
-10. member access can apply to arbitrary expression results.
-11. repeated call/member chaining works.
-12. `target.tcp(443).open()` produces compositional AST.
-13. postfix binds tighter than unary.
-14. postfix binds tighter than every infix operator.
-15. grouping composes with postfix.
-16. calls/member access compose with ranges and `??`.
-17. missing members/call delimiters produce ParserError.
-18. named/system flags remain unimplemented.
-19. indexing remains unimplemented.
-20. statements remain unimplemented.
-21. full test suite passes.
-22. no next milestone was implemented.
+1. AssignmentStatement exists.
+2. ExpressionStatement exists.
+3. both derive from Statement.
+4. `IDENT COLON expression` parses as AssignmentStatement.
+5. assignment target is a simple identifier name only.
+6. complete current expression grammar may appear on assignment RHS.
+7. arbitrary expressions can become ExpressionStatement.
+8. `=` remains equality, not assignment.
+9. `value = 10` becomes ExpressionStatement.
+10. `value: 10` becomes AssignmentStatement.
+11. statement parsing validates NEWLINE/EOF boundary.
+12. parse_statement does not consume NEWLINE.
+13. EOF-terminated statements work.
+14. malformed trailing tokens are rejected.
+15. CONSTANT_IDENT remains unsupported.
+16. member assignment remains unsupported.
+17. Program parsing remains unimplemented.
+18. blocks remain unimplemented.
+19. full test suite passes.
+20. no next milestone was implemented.
 
 ---
 
@@ -1972,7 +1643,7 @@ Report:
 
 ## Implemented
 
-Exact MemberExpression / CallExpression and postfix parsing functionality.
+Exact statement AST/parser functionality added.
 
 ## Files changed
 
@@ -1982,93 +1653,87 @@ Exact files changed.
 
 Exact command and result.
 
-## AST design
+## Statement grammar
 
 Confirm:
 
 ```text
-target.ping()
+IDENT COLON expression
 ```
 
-is represented through composition of:
+maps to AssignmentStatement.
 
-```text
-MemberExpression
-CallExpression
-```
+Confirm all other currently valid expressions may map to ExpressionStatement.
 
-with no MethodCallExpression.
+## `:` versus `=`
 
-## Postfix precedence
-
-Confirm current precedence:
-
-```text
-postfix call/member
-unary
-* / %
-+ -
-..
-comparisons/is/in
-and
-or
-??
-```
-
-## Chaining
-
-Confirm representative:
+Explicitly confirm:
 
 ```ars
-target.tcp(443).open()
+value: 10
 ```
 
-works without special-casing network names.
+is AssignmentStatement,
+
+while:
+
+```ars
+value = 10
+```
+
+is equality inside ExpressionStatement.
+
+## Statement boundaries
+
+Confirm parse_statement validates NEWLINE/EOF but does not consume NEWLINE.
 
 ## Semantics boundary
 
-Confirm Parser does not resolve members, invoke calls, or validate callable/member types.
+Confirm parser does NOT implement:
+
+- declaration/update semantics;
+- scope lookup;
+- effect validation;
+- execution.
 
 ## Unsupported syntax
 
 Confirm:
 
-- indexing not implemented;
-- named/system flags not implemented;
-- statements not implemented.
+- ConstantDeclaration not implemented;
+- member assignment not implemented;
+- Program not implemented;
+- blocks not implemented.
 
 ## Ambiguities
 
-Report any specification ambiguity involving:
+Report any ARS 0.0.1 ambiguity regarding:
 
-- trailing commas;
-- multiline call arguments;
-- keyword member names;
-- call argument grammar.
+- whether all expressions may be expression statements;
+- whether assignment targets may ever be member expressions;
+- whether `:` represents declaration, reassignment, or both semantically.
+
+Do not invent semantic answers in Parser.
 
 ## Current pipeline
 
 ```text
 SOURCE → LEXER → TOKENS ✅
 
-EXPRESSION PARSER
-├── primary ✅
-├── grouping ✅
-├── postfix calls/member ✅
-├── unary ✅
-├── arithmetic ✅
-├── ranges ✅
-├── comparisons ✅
-├── logic ✅
-└── null coalescing ✅
+EXPRESSION PARSER ✅
 
-STATEMENTS ❌
-PROGRAM ❌
+STATEMENT PARSER
+├── assignment ✅
+└── expression statement ✅
+
+CONSTANT DECLARATION ❌
+PROGRAM / NEWLINES ❌
+BLOCKS ❌
 INTERPRETER ❌
 ```
 
 ## Next milestone
 
-`Parser: assignment and expression statements`
+`Parser: constant declarations`
 
 Do not implement it.

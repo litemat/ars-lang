@@ -3,12 +3,14 @@
 from collections.abc import Sequence
 
 from ars.ast import (
+    AssignmentStatement,
     BinaryExpression,
     BinaryOperator,
     BooleanLiteral,
     CallExpression,
     DurationLiteral,
     Expression,
+    ExpressionStatement,
     Identifier,
     MemberExpression,
     NullCoalesceExpression,
@@ -17,6 +19,7 @@ from ars.ast import (
     PercentageLiteral,
     RangeExpression,
     StringLiteral,
+    Statement,
     UnaryExpression,
     UnaryOperator,
 )
@@ -136,6 +139,35 @@ class Parser:
         """Return whether the current token is the final EOF marker."""
 
         return self.current().type is TokenType.EOF
+
+    def parse_statement(self) -> Statement:
+        """Parse one statement and leave its NEWLINE or EOF boundary current."""
+
+        if self.check(TokenType.IDENT) and self.peek().type is TokenType.COLON:
+            name = self.advance()
+            self.expect(TokenType.COLON)
+            value = self.parse_expression()
+            statement: Statement = AssignmentStatement(
+                line=name.line,
+                column=name.column,
+                name=name.value,
+                value=value,
+            )
+        else:
+            expression = self.parse_expression()
+            statement = ExpressionStatement(
+                line=expression.line,
+                column=expression.column,
+                expression=expression,
+            )
+
+        if self.current().type not in (TokenType.NEWLINE, TokenType.EOF):
+            raise ParserError(
+                self.current(),
+                "NEWLINE or EOF",
+                "Expected NEWLINE or EOF after statement",
+            )
+        return statement
 
     def parse_primary(self) -> Expression:
         """Consume one supported primary token and return its AST node."""
