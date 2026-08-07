@@ -1,0 +1,803 @@
+-- ============================================================================
+-- ARS Infrastructure Audit
+-- 803 строк кода
+-- Полная проверка удалённых сервисов и локального Linux-сервера.
+--
+-- Exit codes:
+--   0 — инфраструктура работает нормально
+--   1 — обнаружены некритичные проблемы
+--   2 — недоступен критичный сервис
+--
+-- Запуск:
+--   ars run infrastructure_audit.ars
+-- ============================================================================
+
+
+-- ============================================================================
+-- КОНФИГУРАЦИЯ
+-- ============================================================================
+
+#settings: {
+    'network': {
+        'icmp_timeout': 1s,
+        'tcp_timeout': 750ms,
+        'http_timeout': 3s,
+        'service_limit': 8,
+        'port_limit': 32
+    },
+
+    'local': {
+        'disk_warning_percent': 80,
+        'disk_critical_percent': 92,
+        'nginx_log': '/var/log/nginx/access.log',
+        'nginx_lines': 250
+    },
+
+    'output': {
+        'report_file': './reports/infrastructure-report.json'
+    }
+}
+
+
+-- Каждый сервис может иметь:
+--   host          — домен или IP
+--   ports         — обязательные TCP-порты
+--   health_url    — HTTP endpoint или null
+--   expected_code — ожидаемый HTTP-код
+--   critical      — влияет ли отказ на exit code 2
+
+#services: [
+    {
+        'name': 'Public API',
+        'host': 'api.corp.example',
+        'ports': [443],
+        'health_url': 'https://api.corp.example/health',
+        'expected_code': 200,
+        'critical': true
+    },
+
+    {
+        'name': 'Authentication',
+        'host': 'auth.corp.example',
+        'ports': [443],
+        'health_url': 'https://auth.corp.example/status',
+        'expected_code': 200,
+        'critical': true
+    },
+
+    {
+        'name': 'PostgreSQL',
+        'host': 'db.internal.example',
+        'ports': [5432],
+        'health_url': null,
+        'expected_code': null,
+        'critical': true
+    },
+
+    {
+        'name': 'Redis',
+        'host': 'cache.internal.example',
+        'ports': [6379],
+        'health_url': null,
+        'expected_code': null,
+        'critical': false
+    },
+
+    {
+        'name': 'Grafana',
+        'host': 'monitoring.corp.example',
+        'ports': [443],
+        'health_url': 'https://monitoring.corp.example/api/health',
+        'expected_code': 200,
+        'critical': false
+    }
+]
+
+
+#systemd_units: [
+    'nginx',
+    'ssh',
+    'docker'
+]
+
+
+-- ============================================================================
+-- ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+-- ============================================================================
+
+func status_label(ok):
+    if ok:
+        return 'OK'
+
+    return 'FAIL'
+
+
+func warn_data(warn):
+    if warn = null:
+        return null
+
+    return {
+        'kind': warn.kind,
+        'operation': warn.operation,
+        'target': warn.target,
+        'message': warn.message
+    }
+
+
+func count_failed_ports(port_results):
+    failed: 0
+
+    for.sync result in port_results:
+        if not result.open:
+            failed: failed + 1
+
+    return failed
+
+
+func all_ports_open(port_results):
+    return count_failed_ports(port_results) = 0
+
+
+func determine_service_state(icmp, ports, http):
+    -- Закрытый обязательный порт означает реальную недоступность сервиса.
+
+    if not all_ports_open(ports):
+        return 'down'
+
+    -- Если health endpoint настроен, но не прошёл проверку,
+    -- сервис также считается недоступным.
+
+    if http.configured and not http.ok:
+        return 'down'
+
+    -- ICMP может быть отключён файрволом.
+    -- Если TCP и HTTP работают, это не полный отказ.
+
+    if not icmp.ok:
+        return 'degraded'
+
+    return 'healthy'
+
+
+-- ============================================================================
+-- ПРОВЕРКА ICMP
+-- ============================================================================
+
+func check_icmp(host):
+    online: host.ping(
+        .timeout: settings.network.icmp_timeout
+    ) except:
+        return {
+            'ok': false,
+            'error': warn_data(warn)
+        }
+
+    return {
+        'ok': online,
+        'error': null
+    }
+
+
+-- ============================================================================
+-- ПРОВЕРКА TCP-ПОРТОВ
+-- ============================================================================
+
+func scan_ports(host, ports) for port in ports,
+    .limit: settings.network.port_limit:
+
+    opened: host
+        .tcp(port)
+        .open(.timeout: settings.network.tcp_timeout)
+        except:
+            collect {
+                'port': port,
+                'open': false,
+                'error': warn_data(warn)
+            }
+
+            continue
+
+    collect {
+        'port': port,
+        'open': opened,
+        'error': null
+    }
+
+
+-- ============================================================================
+-- ПРОВЕРКА HTTP
+-- ============================================================================
+
+func check_http(url, expected_code):
+    if url = null:
+        return {
+            'configured': false,
+            'ok': true,
+            'status': null,
+            'response_time': null,
+            'error': null
+        }
+
+    response: url.fetch(
+        .text,
+        .timeout: settings.network.http_timeout
+    ) except:
+        return {
+            'configured': true,
+            'ok': false,
+            'status': null,
+            'response_time': null,
+            'error': warn_data(warn)
+        }
+
+    correct_status: response.status = expected_code
+
+    return {
+        'configured': true,
+        'ok': correct_status,
+        'status': response.status,
+        'response_time': response.time,
+        'error': null
+    }
+
+
+-- ============================================================================
+-- ПОЛНАЯ ПРОВЕРКА ОДНОГО СЕРВИСА
+-- ============================================================================
+
+func inspect_service(service):
+    started_at: time.now(.utc)
+
+    icmp_result: check_icmp(service.host)
+
+    port_results: scan_ports(
+        service.host,
+        service.ports
+    )
+
+    http_result: check_http(
+        service.health_url,
+        service.expected_code
+    )
+
+    state: determine_service_state(
+        icmp_result,
+        port_results,
+        http_result
+    )
+
+    return {
+        'name': service.name,
+        'host': service.host,
+        'critical': service.critical,
+        'state': state,
+        'checked_at': started_at,
+
+        'icmp': icmp_result,
+        'ports': port_results,
+        'http': http_result
+    }
+
+
+-- ============================================================================
+-- КОНКУРЕНТНАЯ ПРОВЕРКА ВСЕХ СЕРВИСОВ
+-- ============================================================================
+
+func inspect_services(services) for service in services,
+    .limit: settings.network.service_limit:
+
+    result: inspect_service(service) except:
+        -- Даже неожиданная ошибка внутри проверки одного сервиса
+        -- не должна останавливать весь аудит.
+
+        collect {
+            'name': service.name,
+            'host': service.host,
+            'critical': service.critical,
+            'state': 'down',
+            'checked_at': time.now(.utc),
+
+            'icmp': null,
+            'ports': [],
+            'http': null,
+
+            'internal_error': warn_data(warn)
+        }
+
+        continue
+
+    collect result
+
+
+-- ============================================================================
+-- ПРОВЕРКА SYSTEMD
+-- ============================================================================
+
+func inspect_systemd(units) for unit in units, .limit: 8:
+    process: con.exec(
+        'systemctl',
+        'is-active',
+        unit
+    )
+
+    result: process.wait
+
+    state: result.stdout.trim()
+    active: result.code = 0 and state = 'active'
+
+    error: null
+
+    if not active:
+        error: result.stderr.trim()
+
+        if error = '':
+            error: f'systemctl returned state: {state}'
+
+    collect {
+        'unit': unit,
+        'active': active,
+        'state': state,
+        'exit_code': result.code,
+        'error': error
+    }
+
+
+-- ============================================================================
+-- ПРОВЕРКА ДИСКА
+-- ============================================================================
+
+func inspect_disk(path):
+    process: con.exec(
+        'df',
+        '-P',
+        path
+    )
+
+    result: process.wait
+
+    if result.code != 0:
+        return {
+            'path': path,
+            'ok': false,
+            'state': 'unknown',
+            'used_percent': null,
+            'error': result.stderr.trim()
+        }
+
+    lines: result.stdout.lines
+
+    -- Первая строка является заголовком df.
+    data_line: lines[1] except:
+        return {
+            'path': path,
+            'ok': false,
+            'state': 'unknown',
+            'used_percent': null,
+            'error': 'Unexpected df output'
+        }
+
+    columns: data_line.tokens
+
+    -- Формат df -P:
+    -- Filesystem 1024-blocks Used Available Capacity Mounted-on
+
+    capacity: columns[4] except:
+        return {
+            'path': path,
+            'ok': false,
+            'state': 'unknown',
+            'used_percent': null,
+            'error': 'Disk capacity column not found'
+        }
+
+    used_percent: capacity[.num] except:
+        return {
+            'path': path,
+            'ok': false,
+            'state': 'unknown',
+            'used_percent': null,
+            'error': 'Cannot parse disk usage'
+        }
+
+    state: 'healthy'
+
+    if used_percent >= settings.local.disk_critical_percent:
+        state: 'critical'
+    elif used_percent >= settings.local.disk_warning_percent:
+        state: 'warning'
+
+    return {
+        'path': path,
+        'ok': state = 'healthy',
+        'state': state,
+        'used_percent': used_percent,
+        'error': null
+    }
+
+
+-- ============================================================================
+-- АНАЛИЗ ЖУРНАЛА NGINX
+-- ============================================================================
+
+func extract_client_ips(lines) for line in lines:
+    ip: line[.ip] except continue
+    collect ip
+
+
+func collect_server_errors(lines) for line in lines:
+    -- Для демонстрации ищем наиболее частые HTTP 5xx.
+    -- В будущей стандартной библиотеке здесь может появиться
+    -- специализированный парсер access log.
+
+    if ' 500 ' in line:
+        collect line
+        continue
+
+    if ' 502 ' in line:
+        collect line
+        continue
+
+    if ' 503 ' in line:
+        collect line
+        continue
+
+    if ' 504 ' in line:
+        collect line
+
+
+func inspect_nginx_log(file_path, line_limit):
+    process: con.exec(
+        'tail',
+        '-n',
+        f'{line_limit}',
+        file_path
+    )
+
+    result: process.wait
+
+    if result.code != 0:
+        return {
+            'available': false,
+            'file': file_path,
+            'requests_analyzed': 0,
+            'unique_clients': 0,
+            'server_errors': 0,
+            'error': result.stderr.trim()
+        }
+
+    lines: result.stdout.lines
+
+    -- Последняя пустая строка может появляться после финального перевода строки.
+    request_count: len(lines)
+
+    client_ips: extract_client_ips(lines)
+    unique_ips: client_ips.unique()
+
+    server_errors: collect_server_errors(lines)
+
+    return {
+        'available': true,
+        'file': file_path,
+        'requests_analyzed': request_count,
+        'unique_clients': len(unique_ips),
+        'server_errors': len(server_errors),
+        'error': null
+    }
+
+
+-- ============================================================================
+-- СВОДНАЯ СТАТИСТИКА
+-- ============================================================================
+
+func summarize_services(results):
+    healthy: 0
+    degraded: 0
+    down: 0
+    critical_down: 0
+
+    for.sync result in results:
+        if result.state = 'healthy':
+            healthy: healthy + 1
+            continue
+
+        if result.state = 'degraded':
+            degraded: degraded + 1
+            continue
+
+        if result.state = 'down':
+            down: down + 1
+
+            if result.critical:
+                critical_down: critical_down + 1
+
+    return {
+        'total': len(results),
+        'healthy': healthy,
+        'degraded': degraded,
+        'down': down,
+        'critical_down': critical_down
+    }
+
+
+func summarize_systemd(results):
+    active: 0
+    failed: 0
+
+    for.sync result in results:
+        if result.active:
+            active: active + 1
+        else:
+            failed: failed + 1
+
+    return {
+        'total': len(results),
+        'active': active,
+        'failed': failed
+    }
+
+
+func determine_exit_code(
+    service_summary,
+    systemd_summary,
+    disk_result,
+    nginx_result
+):
+    if service_summary.critical_down > 0:
+        return 2
+
+    if service_summary.down > 0:
+        return 1
+
+    if service_summary.degraded > 0:
+        return 1
+
+    if systemd_summary.failed > 0:
+        return 1
+
+    if disk_result.state != 'healthy':
+        return 1
+
+    if nginx_result.available and nginx_result.server_errors > 0:
+        return 1
+
+    return 0
+
+
+-- ============================================================================
+-- ВЫВОД В ТЕРМИНАЛ
+-- ============================================================================
+
+func print_service_results(results):
+    print('')
+    print('Remote services')
+    print('---------------')
+
+    for.sync result in results:
+        print(
+            f'[{result.state}] '
+            f'{result.name} '
+            f'({result.host})'
+        )
+
+        if result.icmp != null:
+            print(
+                f'  ICMP: '
+                f'{status_label(result.icmp.ok)}'
+            )
+
+        for.sync port in result.ports:
+            print(
+                f'  TCP {port.port}: '
+                f'{status_label(port.open)}'
+            )
+
+            if port.error != null:
+                print(
+                    f'    {port.error.kind}: '
+                    f'{port.error.message}'
+                )
+
+        if result.http != null and result.http.configured:
+            print(
+                f'  HTTP: '
+                f'{status_label(result.http.ok)} '
+                f'status={result.http.status} '
+                f'time={result.http.response_time}'
+            )
+
+            if result.http.error != null:
+                print(
+                    f'    {result.http.error.kind}: '
+                    f'{result.http.error.message}'
+                )
+
+
+func print_systemd_results(results):
+    print('')
+    print('Local systemd units')
+    print('-------------------')
+
+    for.sync result in results:
+        print(
+            f'[{status_label(result.active)}] '
+            f'{result.unit}: {result.state}'
+        )
+
+
+func print_summary(
+    service_summary,
+    systemd_summary,
+    disk_result,
+    nginx_result,
+    exit_code
+):
+    print('')
+    print('Summary')
+    print('-------')
+
+    print(
+        f'Services: '
+        f'{service_summary.healthy} healthy, '
+        f'{service_summary.degraded} degraded, '
+        f'{service_summary.down} down'
+    )
+
+    print(
+        f'Systemd: '
+        f'{systemd_summary.active} active, '
+        f'{systemd_summary.failed} failed'
+    )
+
+    print(
+        f'Disk /: '
+        f'{disk_result.used_percent}% '
+        f'({disk_result.state})'
+    )
+
+    if nginx_result.available:
+        print(
+            f'Nginx: '
+            f'{nginx_result.requests_analyzed} requests, '
+            f'{nginx_result.unique_clients} clients, '
+            f'{nginx_result.server_errors} server errors'
+        )
+    else:
+        print(
+            f'Nginx log unavailable: '
+            f'{nginx_result.error}'
+        )
+
+    print(f'Exit code: {exit_code}')
+
+
+-- ============================================================================
+-- СОХРАНЕНИЕ ОТЧЁТА
+-- ============================================================================
+
+func save_report(report, file_path):
+    parent: file_path.parent
+
+    parent.mkdir(.parents) except:
+        log.error(
+            f'Cannot create report directory: '
+            f'{warn.message}'
+        )
+
+        return false
+
+    json: report.to_json(.pretty) except:
+        log.error(
+            f'Cannot serialize report: '
+            f'{warn.message}'
+        )
+
+        return false
+
+    json.write(file_path, .replace) except:
+        log.error(
+            f'Cannot write report to {file_path}: '
+            f'{warn.message}'
+        )
+
+        return false
+
+    return true
+
+
+-- ============================================================================
+-- ОСНОВНАЯ ПРОГРАММА
+-- ============================================================================
+
+func main():
+    audit_started: time.now(.utc)
+
+    print('ARS Infrastructure Audit')
+    print('========================')
+    print(f'Started at: {audit_started}')
+
+    -- Удалённые проверки запускаются конкурентно.
+
+    service_results: inspect_services(services)
+
+    -- Локальные службы также проверяются конкурентно.
+
+    systemd_results: inspect_systemd(systemd_units)
+
+    -- Эти операции выполняются последовательно,
+    -- поскольку они работают с локальной машиной и завершаются быстро.
+
+    disk_result: inspect_disk('/')
+
+    nginx_result: inspect_nginx_log(
+        settings.local.nginx_log,
+        settings.local.nginx_lines
+    )
+
+    service_summary: summarize_services(service_results)
+    systemd_summary: summarize_systemd(systemd_results)
+
+    exit_code: determine_exit_code(
+        service_summary,
+        systemd_summary,
+        disk_result,
+        nginx_result
+    )
+
+    audit_finished: time.now(.utc)
+
+    report: {
+        'meta': {
+            'tool': 'ARS Infrastructure Audit',
+            'version': '1.0',
+            'started_at': audit_started,
+            'finished_at': audit_finished,
+            'exit_code': exit_code
+        },
+
+        'summary': {
+            'services': service_summary,
+            'systemd': systemd_summary,
+            'disk_state': disk_result.state,
+            'nginx_available': nginx_result.available,
+            'nginx_server_errors': nginx_result.server_errors
+        },
+
+        'remote_services': service_results,
+
+        'local_system': {
+            'systemd': systemd_results,
+            'disk': disk_result,
+            'nginx': nginx_result
+        }
+    }
+
+    report_saved: save_report(
+        report,
+        settings.output.report_file
+    )
+
+    print_service_results(service_results)
+    print_systemd_results(systemd_results)
+
+    print_summary(
+        service_summary,
+        systemd_summary,
+        disk_result,
+        nginx_result,
+        exit_code
+    )
+
+    if report_saved:
+        print(
+            f'Report saved to: '
+            f'{settings.output.report_file}'
+        )
+    else:
+        print('Report was not saved')
+
+    return exit_code
+
+
+exit_code: main()
+
+sys.exit(exit_code)

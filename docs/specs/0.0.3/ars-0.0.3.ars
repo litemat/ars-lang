@@ -1,0 +1,272 @@
+use ops
+
+
+#services: [
+    service 'Public API' {
+        .id: 'service.public_api',
+        .host: 'api.example.com',
+        .critical,
+        .tags: ['production', 'external'],
+
+        ping {
+            .optional,
+            .timeout: 1s,
+            .count: 3
+        }
+
+        ports [443] {
+            .timeout: 750ms,
+            .limit: 4
+        }
+
+        http 'https://api.example.com/health' {
+            .expect: 200,
+            .timeout: 3s,
+
+            .json: {
+                .status = 'ok'
+            },
+
+            .warning: .duration > 750ms,
+
+            .retry: {
+                'count': 2,
+                'delay': 250ms,
+                'backoff': 2,
+                'jitter': 100ms
+            },
+
+            .retry_on: [502, 503, 504]
+        }
+    },
+
+    service 'Authentication' {
+        .id: 'service.authentication',
+        .host: 'auth.example.com',
+        .critical,
+        .tags: ['production', 'external'],
+
+        ping {
+            .optional,
+            .timeout: 1s
+        }
+
+        ports [443] {
+            .timeout: 750ms
+        }
+
+        http 'https://auth.example.com/status' {
+            .expect: [200, 204],
+            .timeout: 3s,
+
+            .retry: {
+                'count': 3,
+                'delay': 300ms,
+                'backoff': 2
+            },
+
+            .retry_on: [502, 503, 504]
+        }
+    },
+
+    service 'Grafana' {
+        .id: 'service.grafana',
+        .host: 'grafana.example.com',
+        .tags: ['production', 'monitoring'],
+
+        ping {
+            .optional,
+            .timeout: 1s
+        }
+
+        ports [443] {
+            .timeout: 750ms
+        }
+
+        http 'https://grafana.example.com/api/health' {
+            .expect: 200,
+            .timeout: 3s,
+
+            .json: {
+                .database = 'ok'
+            },
+
+            .warning: .duration > 1s
+        }
+    },
+
+    service 'Internal application' {
+        .id: 'service.internal_application',
+        .host: 'app.internal.example',
+        .critical,
+        .tags: ['production', 'internal'],
+
+        .depends: [
+            'database.primary',
+            'cache.redis'
+        ],
+
+        .depends_policy: .degraded,
+
+        ping {
+            .optional,
+            .timeout: 1s
+        }
+
+        ports [22, 8080] {
+            .timeout: 750ms,
+            .limit: 4
+        }
+
+        http 'http://app.internal.example:8080/health' {
+            .expect: 200,
+            .timeout: 2s,
+
+            .json: {
+                .status = 'ok'
+            },
+
+            .retry: {
+                'count': 2,
+                'delay': 250ms
+            }
+        }
+    }
+]
+
+
+#databases: [
+    tcp 'PostgreSQL' {
+        .id: 'database.primary',
+        .host: 'db.internal.example',
+        .port: 5432,
+        .timeout: 1s,
+        .critical,
+        .tags: ['production', 'database']
+    },
+
+    tcp 'Redis' {
+        .id: 'cache.redis',
+        .host: 'cache.internal.example',
+        .port: 6379,
+        .timeout: 750ms,
+        .tags: ['production', 'cache'],
+
+        .retry: {
+            'count': 2,
+            'delay': 200ms
+        }
+    }
+]
+
+
+#systemd_units: [
+    systemd 'Nginx' {
+        .id: 'systemd.nginx',
+        .unit: 'nginx',
+        .expect: 'active',
+        .critical,
+        .tags: ['production', 'web']
+    },
+
+    systemd 'Docker' {
+        .id: 'systemd.docker',
+        .unit: 'docker',
+        .expect: 'active',
+        .tags: ['production', 'containers']
+    },
+
+    systemd 'SSH' {
+        .id: 'systemd.ssh',
+        .unit: 'ssh',
+        .expect: 'active',
+        .critical,
+        .tags: ['production', 'access']
+    }
+]
+
+
+#filesystems: [
+    disk 'Root filesystem' {
+        .id: 'disk.root',
+        .path: '/',
+        .warning: 80%,
+        .down: 92%,
+        .critical,
+        .tags: ['production', 'storage']
+    },
+
+    disk 'Application data' {
+        .id: 'disk.application_data',
+        .path: '/srv',
+        .warning: 75%,
+        .down: 90%,
+        .tags: ['production', 'storage']
+    }
+]
+
+
+#nginx_access_log: log 'Nginx access log' {
+    .id: 'log.nginx_access',
+    .file: '/var/log/nginx/access.log',
+    .format: .nginx_combined,
+    .tail: 250,
+    .samples: 10,
+    .tags: ['production', 'nginx'],
+
+    .warning:
+        .http_5xx >= 1
+        or .http_4xx >= 50,
+
+    .down:
+        .http_5xx >= 25
+}
+
+
+func main():
+    report: audit 'Production infrastructure',
+        .timeout: 30s {
+
+        'databases': databases.check(
+            .limit: 8
+        ),
+
+        'services': services.check(
+            .limit: 16
+        ),
+
+        'systemd': systemd_units.check(
+            .limit: 8
+        ),
+
+        'filesystems': filesystems.check(
+            .limit: 4
+        ),
+
+        'nginx': nginx_access_log.check()
+    }
+
+    report.meta: {
+        'environment': 'production',
+        'language_version': '0.0.3',
+        'audit_type': 'daily-infrastructure',
+        'host': sys.hostname,
+        'platform': sys.platform
+    }
+
+    report.print(.full)
+
+    report.write(
+        './reports/production-audit.json',
+        .pretty
+    )
+
+    report.write(
+        './reports/production-history.jsonl',
+        .append
+    )
+
+    report.exit()
+
+
+main()

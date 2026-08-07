@@ -1,0 +1,11 @@
+[project]
+name = "ars-lang"
+version = "0.0.1"
+requires-python = ">=3.12"
+
+[project.scripts]
+ars = "ars.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

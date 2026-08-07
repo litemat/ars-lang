@@ -1,0 +1,441 @@
+use ops
+
+
+-- ============================================================================
+-- ARS 0.0.2 — Production Infrastructure Audit
+-- 441 строк кода
+-- Проверяет:
+--   1. Удалённые HTTP-сервисы.
+--   2. ICMP-доступность узлов.
+--   3. Обязательные TCP-порты.
+--   4. PostgreSQL и Redis.
+--   5. Локальные systemd-службы.
+--   6. Заполнение файловых систем.
+--   7. Последние запросы и ошибки Nginx.
+--
+-- Формирует:
+--   - таблицу результатов;
+--   - краткую сводку;
+--   - JSON-отчёт;
+--   - JSONL-журнал запусков;
+--   - корректный exit code.
+-- ============================================================================
+
+
+-- ============================================================================
+-- КОНФИГУРАЦИЯ
+-- ============================================================================
+
+#settings: {
+    'network': {
+        'ping_timeout': 1s,
+        'tcp_timeout': 750ms,
+        'http_timeout': 3s,
+        'service_limit': 16,
+        'port_limit': 8
+    },
+
+    'nginx': {
+        'access_log': '/var/log/nginx/access.log',
+        'lines': 250,
+        'warning_5xx': 1,
+        'critical_5xx': 25
+    },
+
+    'output': {
+        'report': './reports/production-audit.json',
+        'history': './reports/production-audit.jsonl'
+    }
+}
+
+
+#services: [
+    {
+        'name': 'Public API',
+        'host': 'api.example.com',
+        'health_url': 'https://api.example.com/health',
+        'expected_status': 200,
+        'ports': [443],
+        'critical': true
+    },
+
+    {
+        'name': 'Authentication',
+        'host': 'auth.example.com',
+        'health_url': 'https://auth.example.com/status',
+        'expected_status': 200,
+        'ports': [443],
+        'critical': true
+    },
+
+    {
+        'name': 'Grafana',
+        'host': 'grafana.example.com',
+        'health_url': 'https://grafana.example.com/api/health',
+        'expected_status': 200,
+        'ports': [443],
+        'critical': false
+    },
+
+    {
+        'name': 'Internal application',
+        'host': 'app.internal.example',
+        'health_url': null,
+        'expected_status': null,
+        'ports': [22, 8080],
+        'critical': true
+    }
+]
+
+
+#databases: [
+    {
+        'name': 'PostgreSQL',
+        'host': 'db.internal.example',
+        'port': 5432,
+        'critical': true
+    },
+
+    {
+        'name': 'Redis',
+        'host': 'cache.internal.example',
+        'port': 6379,
+        'critical': false
+    }
+]
+
+
+#systemd_units: [
+    {
+        'name': 'Nginx',
+        'unit': 'nginx',
+        'critical': true
+    },
+
+    {
+        'name': 'Docker',
+        'unit': 'docker',
+        'critical': false
+    },
+
+    {
+        'name': 'SSH',
+        'unit': 'ssh',
+        'critical': true
+    }
+]
+
+
+#filesystems: [
+    {
+        'name': 'Root filesystem',
+        'path': '/',
+        'warning': 80,
+        'critical': 92
+    },
+
+    {
+        'name': 'Application data',
+        'path': '/srv',
+        'warning': 75,
+        'critical': 90
+    }
+]
+
+
+-- ============================================================================
+-- УДАЛЁННЫЕ СЕРВИСЫ
+-- ============================================================================
+
+func inspect_services(services) for service in services,
+    .limit: settings.network.service_limit:
+
+    ping_check: ops.ping(
+        .name: f'{service.name}: ICMP',
+        .host: service.host,
+        .timeout: settings.network.ping_timeout
+    )
+
+    port_checks: ops.ports(
+        .name: f'{service.name}: TCP',
+        .host: service.host,
+        .ports: service.ports,
+        .timeout: settings.network.tcp_timeout,
+        .limit: settings.network.port_limit,
+        .critical: service.critical
+    )
+
+    http_check: null
+
+    if service.health_url != null:
+        http_check: ops.http(
+            .name: f'{service.name}: HTTP',
+            .url: service.health_url,
+            .expect: service.expected_status,
+            .timeout: settings.network.http_timeout,
+            .critical: service.critical
+        )
+
+    state: 'healthy'
+    message: 'All required checks passed'
+
+    closed_ports: port_checks.where(
+        .status = 'down'
+    )
+
+    if closed_ports.count() > 0:
+        state: 'down'
+        message: f'{closed_ports.count()} required TCP port(s) unavailable'
+
+    elif http_check != null and http_check.status = 'down':
+        state: 'down'
+        message: http_check.message
+
+    elif http_check != null and http_check.status = 'unknown':
+        state: 'unknown'
+        message: http_check.message
+
+    elif ping_check.status != 'healthy':
+        state: 'degraded'
+        message: 'ICMP unavailable, application checks passed'
+
+    collect check(
+        .name: service.name,
+        .target: service.host,
+        .status: state,
+        .critical: service.critical,
+        .message: message,
+        .data: {
+            'icmp': ping_check,
+            'ports': port_checks,
+            'http': http_check
+        }
+    )
+
+
+-- ============================================================================
+-- БАЗЫ ДАННЫХ
+-- ============================================================================
+
+func inspect_databases(databases) for database in databases, .limit: 8:
+    collect ops.tcp(
+        .name: database.name,
+        .host: database.host,
+        .port: database.port,
+        .timeout: settings.network.tcp_timeout,
+        .critical: database.critical
+    )
+
+
+-- ============================================================================
+-- SYSTEMD
+-- ============================================================================
+
+func inspect_systemd(units) for unit in units, .limit: 8:
+    collect ops.systemd(
+        .name: unit.name,
+        .unit: unit.unit,
+        .expect: 'active',
+        .critical: unit.critical
+    )
+
+
+-- ============================================================================
+-- ФАЙЛОВЫЕ СИСТЕМЫ
+-- ============================================================================
+
+func inspect_filesystems(filesystems) for filesystem in filesystems, .limit: 4:
+    collect ops.disk(
+        .name: filesystem.name,
+        .path: filesystem.path,
+        .warning: filesystem.warning,
+        .critical: filesystem.critical
+    )
+
+
+-- ============================================================================
+-- АНАЛИЗ ЖУРНАЛА NGINX
+-- ============================================================================
+
+func extract_ips(lines) for line in lines:
+    ip: line[.ip] except continue
+    collect ip
+
+
+func collect_5xx(lines) for line in lines:
+    if ' 500 ' in line:
+        collect line
+        continue
+
+    if ' 502 ' in line:
+        collect line
+        continue
+
+    if ' 503 ' in line:
+        collect line
+        continue
+
+    if ' 504 ' in line:
+        collect line
+
+
+func inspect_nginx_log(config):
+    return check 'Nginx access log':
+        process: con.exec(
+            'tail',
+            '-n',
+            f'{config.lines}',
+            config.access_log
+        )
+
+        result: process.wait
+
+        if result.code != 0:
+            return {
+                'target': config.access_log,
+                'status': 'unknown',
+                'critical': false,
+                'message': result.stderr.trim(),
+                'error': WARN.ProcessFailed(
+                    result.stderr.trim()
+                )
+            }
+
+        lines: result.stdout.lines
+        client_ips: extract_ips(lines).unique()
+        server_errors: collect_5xx(lines)
+
+        error_count: server_errors.count()
+        state: 'healthy'
+        message: 'No server errors detected'
+
+        if error_count >= config.critical_5xx:
+            state: 'down'
+            message: f'{error_count} HTTP 5xx responses detected'
+
+        elif error_count >= config.warning_5xx:
+            state: 'warning'
+            message: f'{error_count} HTTP 5xx responses detected'
+
+        return {
+            'target': config.access_log,
+            'status': state,
+            'critical': false,
+            'message': message,
+            'data': {
+                'lines_analyzed': lines.count(),
+                'unique_clients': client_ips.count(),
+                'server_errors': error_count,
+                'error_samples': server_errors.take(10)
+            }
+        }
+
+
+-- ============================================================================
+-- ОСНОВНАЯ ПРОГРАММА
+-- ============================================================================
+
+func main():
+    report: audit 'Production infrastructure' {
+        'remote_services': inspect_services(services),
+        'databases': inspect_databases(databases),
+        'systemd': inspect_systemd(systemd_units),
+        'filesystems': inspect_filesystems(filesystems),
+        'nginx': inspect_nginx_log(settings.nginx)
+    }
+
+    failed: report.checks.where(
+        .status = 'down'
+    )
+
+    unhealthy: report.checks.where(
+        .status != 'healthy'
+    )
+
+    critical_failed: report.checks.where(
+        .critical and .status = 'down'
+    )
+
+    status_groups: report.checks
+        .group(.status)
+        .count(
+            .include: [
+                'healthy',
+                'degraded',
+                'warning',
+                'down',
+                'unknown'
+            ]
+        )
+
+    slowest_check: report.checks.max(
+        .duration
+    )
+
+    report.meta: {
+        'environment': 'production',
+        'checks_total': report.checks.count(),
+        'unhealthy_checks': unhealthy.count(),
+        'failed_checks': failed.count(),
+        'critical_failures': critical_failed.count(),
+        'status_groups': status_groups,
+        'slowest_check': slowest_check.name ?? null,
+        'slowest_duration': slowest_check.duration ?? null
+    }
+
+    report.print(.summary)
+
+    print('')
+    print('Infrastructure checks')
+    print('---------------------')
+
+    report.checks
+        .sort(
+            .critical: .desc,
+            .status: .asc,
+            .name: .asc
+        )
+        .print(
+            .table,
+            .columns: {
+                'Check': .name,
+                'Target': .target,
+                'Status': .status,
+                'Critical': .critical,
+                'Duration': .duration,
+                'Message': .message
+            },
+            .color: .status
+        )
+
+    if unhealthy.count() > 0:
+        print('')
+        print('Problems')
+        print('--------')
+
+        unhealthy.print(
+            .table,
+            .columns: {
+                'Check': .name,
+                'Target': .target,
+                'Status': .status,
+                'Message': .message
+            },
+            .color: .status
+        )
+
+    report.write(
+        settings.output.report,
+        .pretty
+    )
+
+    report.write(
+        settings.output.history,
+        .jsonl,
+        .append
+    )
+
+    report.exit()
+
+
+main()
