@@ -342,8 +342,6 @@ def test_invalid_arithmetic_rhs_reports_parser_error(
 @pytest.mark.parametrize(
     ("source", "remaining_type"),
     [
-        ("1 + 2 = 3", TokenType.EQ),
-        ("a + b and c", TokenType.AND),
         ("1 + 2..10", TokenType.RANGE),
         ("1 + 2 ?? fallback", TokenType.NULL_COALESCE),
         ("foo + bar()", TokenType.LPAREN),

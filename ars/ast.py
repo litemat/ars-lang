@@ -39,18 +39,28 @@ class UnaryExpression(Expression):
 
 
 class BinaryOperator(Enum):
-    """Operators supported by ARS arithmetic binary expressions."""
+    """Operators supported by ARS binary expressions."""
 
     ADD = "+"
     SUBTRACT = "-"
     MULTIPLY = "*"
     DIVIDE = "/"
     MODULO = "%"
+    EQUAL = "="
+    NOT_EQUAL = "!="
+    LESS = "<"
+    LESS_EQUAL = "<="
+    GREATER = ">"
+    GREATER_EQUAL = ">="
+    IS = "is"
+    IN = "in"
+    AND = "and"
+    OR = "or"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BinaryExpression(Expression):
-    """An ARS arithmetic operation with unevaluated operands."""
+    """An ARS binary operation with unevaluated operands."""
 
     left: Expression
     operator: BinaryOperator

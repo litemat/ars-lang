@@ -1,4 +1,4 @@
-"""Token cursor and basic prefix-expression parsing for ARS."""
+"""Token cursor and Pratt expression parsing for ARS."""
 
 from collections.abc import Sequence
 
@@ -25,12 +25,22 @@ _UNARY_OPERATORS = {
     TokenType.MINUS: UnaryOperator.MINUS,
     TokenType.NOT: UnaryOperator.NOT,
 }
-_ARITHMETIC_INFIX = {
-    TokenType.PLUS: (BinaryOperator.ADD, 10),
-    TokenType.MINUS: (BinaryOperator.SUBTRACT, 10),
+_INFIX_OPERATORS = {
     TokenType.STAR: (BinaryOperator.MULTIPLY, 20),
     TokenType.SLASH: (BinaryOperator.DIVIDE, 20),
     TokenType.MOD: (BinaryOperator.MODULO, 20),
+    TokenType.PLUS: (BinaryOperator.ADD, 10),
+    TokenType.MINUS: (BinaryOperator.SUBTRACT, 10),
+    TokenType.EQ: (BinaryOperator.EQUAL, 5),
+    TokenType.NE: (BinaryOperator.NOT_EQUAL, 5),
+    TokenType.LT: (BinaryOperator.LESS, 5),
+    TokenType.LTE: (BinaryOperator.LESS_EQUAL, 5),
+    TokenType.GT: (BinaryOperator.GREATER, 5),
+    TokenType.GTE: (BinaryOperator.GREATER_EQUAL, 5),
+    TokenType.IS: (BinaryOperator.IS, 5),
+    TokenType.IN: (BinaryOperator.IN, 5),
+    TokenType.AND: (BinaryOperator.AND, 3),
+    TokenType.OR: (BinaryOperator.OR, 1),
 }
 
 
@@ -180,7 +190,7 @@ class Parser:
         left = self._parse_prefix()
 
         while True:
-            infix = _ARITHMETIC_INFIX.get(self.current().type)
+            infix = _INFIX_OPERATORS.get(self.current().type)
             if infix is None:
                 break
 

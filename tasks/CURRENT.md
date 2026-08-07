@@ -1,53 +1,60 @@
-# TASK 020 — Parser: arithmetic binary expressions and precedence
+# TASK 021 — Parser: comparison and logical binary expressions
 
 ## Goal
 
-Implement arithmetic binary expressions in the ARS Pratt expression parser.
+Extend the ARS Pratt expression parser with comparison and logical binary operators.
 
-This milestone adds AST and parser support for binary:
+Implement parsing for:
 
-```ars
-+
--
-*
-/
-%
+```ars id="i9y46n"
+=
+!=
+<
+<=
+>
+>=
+
+is
+in
+
+and
+or
 ```
 
 Examples:
 
-```ars
-1 + 2
-10 - 3
-2 * 5
-10 / 2
-10 % 3
+```ars id="ea8plm"
+status = 200
+status != 500
+usage < 90%
+usage <= 90%
+latency > 500
+latency >= 500
+
+value is null
+port in ports
+
+ready and healthy
+ready or fallback
+
+usage >= 90% and ready
+a = b or c != d
 ```
 
-and correct precedence/associativity:
-
-```ars
-1 + 2 * 3
-(1 + 2) * 3
-10 - 3 - 2
--2 * 4 + 1
-```
+This milestone extends the existing `BinaryOperator` / `BinaryExpression` design.
 
 Do NOT implement:
 
-- comparison operators;
-- equality;
-- logical `and` / `or`;
-- `is`;
-- `in`;
-- ranges;
-- null coalescing;
+- `??` null coalescing;
+- `..` ranges;
 - calls;
 - member access;
 - indexing;
 - statements;
+- assignment semantics;
 - Program parsing;
-- evaluation.
+- evaluation;
+- type checking.
 
 ---
 
@@ -58,24 +65,23 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- arithmetic/expression/precedence sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- comparison/logical/expression/precedence sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
 - relevant current parts of `docs/grammar/GRAMMAR.md`
 - `ars/tokens.py`
 - `ars/ast.py`
 - `ars/parser.py`
-- AST foundation tests
+- arithmetic-expression tests
 - unary-expression tests
 - grouping tests
 - primary-expression tests
-- parser cursor tests
 
 Current target remains:
 
-```text
+```text id="lfpyiu"
 ARS 0.0.1
 ```
 
-Do not implement later-version features.
+Do not implement later-version behavior.
 
 ---
 
@@ -83,1502 +89,1187 @@ Do not implement later-version features.
 
 The parser currently supports:
 
-```text
+```text id="ox7xkz"
 primary expressions
 grouping
 unary + / - / not
-```
-
-through a Pratt-style entry point conceptually equivalent to:
-
-```python
-parse_expression(min_binding_power: int = 0) -> Expression
-```
-
-Preserve all existing behavior.
-
----
-
-# New AST types
-
-Add:
-
-```text
-BinaryOperator
-BinaryExpression
-```
-
-to:
-
-```text
-ars/ast.py
-```
-
-Do not add comparison/logical/range-specific AST nodes yet.
-
----
-
-# BinaryOperator
-
-Create an ARS-owned binary operator representation.
-
-Preferred conceptual form:
-
-```python
-class BinaryOperator(Enum):
-    ADD = "+"
-    SUBTRACT = "-"
-    MULTIPLY = "*"
-    DIVIDE = "/"
-    MODULO = "%"
-```
-
-Names may vary slightly if existing project conventions suggest better names.
-
-The important requirement is that the AST owns the semantic operator representation.
-
-Do NOT store:
-
-```python
-TokenType.PLUS
-TokenType.MINUS
-TokenType.STAR
-TokenType.SLASH
-TokenType.MOD
-```
-
-inside BinaryExpression.
-
-Do NOT store lexer Token objects.
-
-Do NOT store Python runtime callables such as:
-
-```python
-operator.add
-operator.sub
-operator.mul
-```
-
-Parser must translate lexical TokenType into ARS BinaryOperator.
-
----
-
-# Separation from UnaryOperator
-
-Do NOT reuse UnaryOperator for binary operations.
-
-Even though these source symbols overlap:
-
-```text
-+
--
-```
-
-they represent distinct syntactic roles.
-
-Example:
-
-```ars
--10 + 20
-```
-
-must contain:
-
-```text
-UnaryOperator.MINUS
-```
-
-for the prefix operator and:
-
-```text
-BinaryOperator.ADD
-```
-
-for the infix operator.
-
-Keep unary and binary operator enums/types separate.
-
----
-
-# BinaryExpression
-
-Create:
-
-```text
-BinaryExpression
-```
-
-deriving from:
-
-```text
-Expression
-```
-
-Required conceptual fields:
-
-```python
-line: int
-column: int
-left: Expression
-operator: BinaryOperator
-right: Expression
-```
-
-Example:
-
-```ars
-1 + 2
-```
-
-becomes conceptually:
-
-```text
-BinaryExpression(ADD)
-├── NumberLiteral(1)
-└── NumberLiteral(2)
-```
-
----
-
-# BinaryExpression source position
-
-The BinaryExpression begins where its left expression begins.
-
-For:
-
-```ars
-1 + 2
-```
-
-BinaryExpression starts at column 1.
-
-For:
-
-```ars
--1 + 2
-```
-
-BinaryExpression also starts at column 1 because its left expression begins with unary `-`.
-
-Conceptually:
-
-```python
-BinaryExpression(
-    line=left.line,
-    column=left.column,
-    ...
-)
-```
-
-Do not use the operator token position as the whole BinaryExpression position.
-
-The operator token does not need to survive inside the AST.
-
----
-
-# AST immutability
-
-Preserve current AST design.
-
-BinaryExpression should remain an immutable AST value object if existing AST nodes are immutable.
-
-Do not add mutation APIs or evaluation behavior.
-
----
-
-# No evaluation
-
-Do NOT implement:
-
-```text
-1 + 2 → 3
-```
-
-during parsing.
-
-Parser produces syntax trees only.
-
-The future interpreter owns arithmetic semantics.
-
-Examples such as:
-
-```ars
-"hello" - false
-```
-
-may parse syntactically if the grammar allows expressions in those positions.
-
-Do not type-check operands.
-
----
-
-# Required parser mapping
-
-Implement token translation:
-
-```text
-PLUS
-    ↓
-BinaryOperator.ADD
-
-MINUS
-    ↓
-BinaryOperator.SUBTRACT
-
-STAR
-    ↓
-BinaryOperator.MULTIPLY
-
-SLASH
-    ↓
-BinaryOperator.DIVIDE
-
-MOD
-    ↓
-BinaryOperator.MODULO
-```
-
-Do not include any other token types in the binary arithmetic operator table.
-
----
-
-# Pratt infix loop
-
-Extend the expression parser from:
-
-```text
-parse prefix
-return expression
-```
-
-to the initial real Pratt shape:
-
-```text
-parse_expression(min_bp)
-    ↓
-parse prefix
-    ↓
-left
-    ↓
-while current token is supported infix operator
-      and binding power allows it:
-
-        consume operator
-        parse right expression
-        build BinaryExpression
-        assign as new left
-
-    ↓
-return left
-```
-
-Keep this implementation focused and readable.
-
-Do not build a general operator framework beyond what these five arithmetic operators require.
-
----
-
-# Precedence
-
-Required arithmetic precedence:
-
-```text
-higher:
-    * / %
-
-lower:
+binary arithmetic:
     + -
+    * / %
 ```
+
+The parser already has a real Pratt infix loop and arithmetic binding powers.
+
+Preserve the existing arithmetic behavior.
+
+---
+
+# Extend BinaryOperator
+
+Extend the existing ARS-owned:
+
+```text id="17cj16"
+BinaryOperator
+```
+
+Do NOT create separate production node classes such as:
+
+```text id="5s22if"
+ComparisonExpression
+LogicalExpression
+EqualityExpression
+```
+
+The existing:
+
+```text id="tf0diu"
+BinaryExpression
+```
+
+is sufficient.
+
+Add operator members conceptually corresponding to:
+
+```text id="q44jrs"
+EQUAL
+NOT_EQUAL
+
+LESS
+LESS_EQUAL
+GREATER
+GREATER_EQUAL
+
+IS
+IN
+
+AND
+OR
+```
+
+Exact enum member naming may follow the existing naming style.
+
+Suggested representations:
+
+```python id="6mwfva"
+EQUAL = "="
+NOT_EQUAL = "!="
+
+LESS = "<"
+LESS_EQUAL = "<="
+GREATER = ">"
+GREATER_EQUAL = ">="
+
+IS = "is"
+IN = "in"
+
+AND = "and"
+OR = "or"
+```
+
+Do not store TokenType values in AST.
+
+---
+
+# Token → AST operator mapping
+
+Parser maps:
+
+```text id="53equc"
+EQ   → BinaryOperator.EQUAL
+NE   → BinaryOperator.NOT_EQUAL
+
+LT   → BinaryOperator.LESS
+LTE  → BinaryOperator.LESS_EQUAL
+GT   → BinaryOperator.GREATER
+GTE  → BinaryOperator.GREATER_EQUAL
+
+IS   → BinaryOperator.IS
+IN   → BinaryOperator.IN
+
+AND  → BinaryOperator.AND
+OR   → BinaryOperator.OR
+```
+
+Keep TokenType translation inside Parser.
+
+AST remains lexer-independent.
+
+---
+
+# IMPORTANT: `:` versus `=`
+
+ARS intentionally distinguishes:
+
+```ars id="33e8oy"
+value: 10
+```
+
+from:
+
+```ars id="nriw0c"
+value = 10
+```
+
+At expression level:
+
+```text id="e48ohn"
+=
+```
+
+is equality comparison.
 
 Therefore:
 
-```ars
-1 + 2 * 3
+```ars id="8qtl3j"
+value = 10
 ```
 
 must parse as:
 
-```text
-ADD
-├── 1
-└── MULTIPLY
-    ├── 2
-    └── 3
+```text id="d03bde"
+BinaryExpression(EQUAL)
+├── Identifier("value")
+└── NumberLiteral(10)
 ```
 
-NOT:
+Do NOT interpret `=` as assignment.
 
-```text
-MULTIPLY
+Assignment uses COLON and will be implemented in the statement parser later.
+
+---
+
+# Precedence hierarchy
+
+Preserve arithmetic precedence and add lower tiers.
+
+Required ordering from tighter to looser:
+
+```text id="d32emh"
+prefix unary
+
+* / %
+
++ -
+
+= != < <= > >= is in
+
+and
+
+or
+```
+
+Therefore arithmetic binds before comparisons.
+
+Example:
+
+```ars id="wvb8ya"
+a + 1 >= b * 2
+```
+
+must parse conceptually as:
+
+```text id="691b3q"
+GREATER_EQUAL
 ├── ADD
-│   ├── 1
-│   └── 2
-└── 3
-```
-
----
-
-# Binding powers
-
-Use Pratt binding powers internally.
-
-Exact numeric values are implementation details.
-
-Conceptually something equivalent to:
-
-```text
-+ -     lower binding power
-* / %   higher binding power
-```
-
-For example:
-
-```text
-+ -     10
-* / %   20
-```
-
-is acceptable.
-
-Do not expose these numbers through public AST APIs.
-
----
-
-# Associativity
-
-All arithmetic binary operators in this milestone are LEFT-associative.
-
-Therefore:
-
-```ars
-10 - 3 - 2
-```
-
-must parse as:
-
-```text
-SUBTRACT
-├── SUBTRACT
-│   ├── 10
-│   └── 3
-└── 2
-```
-
-Equivalent meaning:
-
-```text
-(10 - 3) - 2
-```
-
-NOT:
-
-```text
-10 - (3 - 2)
-```
-
-Likewise:
-
-```ars
-20 / 5 / 2
-```
-
-must associate left.
-
----
-
-# Pratt left-associative rule
-
-Choose left/right binding powers so that operators of equal precedence associate left.
-
-For example, a conventional Pratt strategy may use:
-
-```text
-left_bp = precedence
-right_bp = precedence + 1
-```
-
-or another equivalent formulation.
-
-Use one consistent implementation.
-
-Document the chosen convention briefly in code only if needed for readability.
-
-Do not hard-code special cases per expression.
-
----
-
-# Grouping overrides precedence
-
-Existing grouping must override normal arithmetic precedence.
-
-Example:
-
-```ars
-(1 + 2) * 3
-```
-
-must parse as:
-
-```text
-MULTIPLY
-├── ADD
-│   ├── 1
-│   └── 2
-└── 3
-```
-
-Grouping remains syntax-only.
-
-Do not add GroupingExpression.
-
----
-
-# Unary binds tighter than arithmetic binary
-
-Existing unary expressions must bind more tightly than the new arithmetic operators.
-
-Example:
-
-```ars
--2 * 3
-```
-
-must parse as:
-
-```text
-MULTIPLY
-├── UnaryExpression(MINUS)
-│   └── 2
-└── 3
-```
-
-NOT:
-
-```text
-UnaryExpression(MINUS)
+│   ├── a
+│   └── 1
 └── MULTIPLY
-    ├── 2
-    └── 3
-```
-
-Likewise:
-
-```ars
-not ready + 1
-```
-
-should follow the established prefix-binding behavior.
-
-Do not type-check whether such expression combinations make semantic sense.
-
----
-
-# Unary on the right side
-
-Example:
-
-```ars
-1 + -2
-```
-
-must parse as:
-
-```text
-ADD
-├── 1
-└── UnaryExpression(MINUS)
+    ├── b
     └── 2
 ```
 
+---
+
+# Logical precedence
+
+`and` binds tighter than `or`.
+
+Therefore:
+
+```ars id="0h4qj7"
+a or b and c
+```
+
+must parse as:
+
+```text id="es6hnq"
+OR
+├── a
+└── AND
+    ├── b
+    └── c
+```
+
+NOT:
+
+```text id="96i92z"
+AND
+├── OR
+│   ├── a
+│   └── b
+└── c
+```
+
+---
+
+# Comparison versus logical operators
+
+Comparisons bind tighter than logical `and` / `or`.
+
+Example:
+
+```ars id="9df329"
+usage >= 90% and ready
+```
+
+must parse as:
+
+```text id="7r8jiu"
+AND
+├── GREATER_EQUAL
+│   ├── usage
+│   └── 90%
+└── ready
+```
+
+Example:
+
+```ars id="0lpgf7"
+a = b or c != d
+```
+
+must parse as:
+
+```text id="mg26hr"
+OR
+├── EQUAL
+│   ├── a
+│   └── b
+└── NOT_EQUAL
+    ├── c
+    └── d
+```
+
+---
+
+# Arithmetic inside comparisons
+
+Example:
+
+```ars id="uz7yo7"
+a + b = c * d
+```
+
+must parse:
+
+```text id="097gkv"
+EQUAL
+├── ADD
+│   ├── a
+│   └── b
+└── MULTIPLY
+    ├── c
+    └── d
+```
+
+---
+
+# Grouping still overrides precedence
+
+Example:
+
+```ars id="qop8hw"
+(a = b or c = d) and ready
+```
+
+must use the existing grouping behavior to override normal precedence.
+
+Parentheses remain syntax-only.
+
+Do NOT add GroupingExpression.
+
+---
+
+# Comparison associativity
+
+Unless the authoritative ARS 0.0.1 specification explicitly defines chained-comparison semantics, do NOT invent Python-style comparison chaining.
+
+Treat comparison operators as ordinary left-associative binary operators in this milestone.
+
+Thus:
+
+```ars id="4r1w7w"
+a < b < c
+```
+
+may structurally parse as:
+
+```text id="04b4ut"
+LESS
+├── LESS
+│   ├── a
+│   └── b
+└── c
+```
+
+This milestone does NOT assign special mathematical semantics to that tree.
+
+If ARS 0.0.1 explicitly specifies chained comparisons, report the conflict instead of inventing a partial implementation.
+
+---
+
+# Logical associativity
+
+`and` is left-associative.
+
+Example:
+
+```ars id="s7i5r1"
+a and b and c
+```
+
+→
+
+```text id="t71kpj"
+AND
+├── AND
+│   ├── a
+│   └── b
+└── c
+```
+
+`or` is also left-associative.
+
+---
+
+# `is`
+
+ARS already has:
+
+```text id="y1pfpy"
+TokenType.IS
+```
+
+Parse it as a binary comparison-style operator.
+
+Example:
+
+```ars id="hsvdl0"
+value is null
+```
+
+→
+
+```text id="ooxjuj"
+IS
+├── Identifier("value")
+└── NullLiteral
+```
+
+Do NOT implement identity semantics.
+
+Interpreter/validator will define what `is` means.
+
+---
+
+# `in`
+
+ARS already has:
+
+```text id="63zw2t"
+TokenType.IN
+```
+
+Parse it as a comparison-level binary operator.
+
+Example:
+
+```ars id="sd2ewb"
+port in ports
+```
+
+→
+
+```text id="i72mqr"
+IN
+├── Identifier("port")
+└── Identifier("ports")
+```
+
+Do not require the right operand to actually be a collection.
+
+Parser performs no type checking.
+
+---
+
+# No compound `is not` operator
+
+Do NOT add a dedicated operator such as:
+
+```text id="t02ojw"
+IS_NOT
+```
+
+unless the current ARS 0.0.1 specification explicitly defines it.
+
+Likewise, do not create:
+
+```text id="8xxf9n"
+NOT_IN
+```
+
+for:
+
+```text id="owuqxd"
+not in
+```
+
+unless explicitly required.
+
+If those constructs appear through composition of existing operators, do not claim they are dedicated language operators.
+
+---
+
+# Existing `not` behavior
+
+`not` was implemented in TASK 019 as a prefix unary operator.
+
+Do not redesign its precedence in this milestone unless the authoritative ARS 0.0.1 specification explicitly requires a different relationship.
+
+In particular, avoid adding tests that invent undocumented semantics for ambiguous forms such as:
+
+```ars id="blp71h"
+not a = b
+```
+
+This task tests `not` regression only in already established forms such as:
+
+```ars id="31vxtt"
+not ready
+not not ready
+```
+
+and in unambiguous grouped forms where needed:
+
+```ars id="cg9su5"
+not (a = b)
+```
+
+If the current specification explicitly defines the precedence of `not` relative to comparisons, follow it and report any required change to the existing prefix binding-power design.
+
+---
+
+# Logical operands are syntactic expressions
+
+Parser does not type-check.
+
+Therefore this may parse:
+
+```ars id="mko37c"
+10 and "hello"
+```
+
+even if later semantic validation rejects it.
+
 Likewise:
 
-```ars
-1 * +2
+```ars id="5s50z3"
+3s < 80%
 ```
 
-must parse successfully.
+may parse syntactically.
+
+Do not enforce operand types in Parser.
 
 ---
 
-# Prefix/infix role distinction
+# Equality operands
 
-PLUS and MINUS have both prefix and infix roles.
+These are syntactically valid expression trees:
 
-Examples:
-
-```ars
-+1
+```ars id="xw2fwi"
+10 = 10
+"hello" != "world"
+null = value
+3s = timeout
 ```
 
-→ UnaryOperator.PLUS
-
-```ars
-1 + 2
-```
-
-→ BinaryOperator.ADD
-
-```ars
--1
-```
-
-→ UnaryOperator.MINUS
-
-```ars
-1 - 2
-```
-
-→ BinaryOperator.SUBTRACT
-
-Parser context decides which role applies.
-
-Do not make Lexer distinguish unary/binary operator tokens.
+No evaluation occurs.
 
 ---
 
-# Arithmetic chains
+# Comparison operators inside strings
 
-These must parse correctly:
-
-```ars
-1 + 2 + 3
-1 * 2 * 3
-1 + 2 - 3
-8 / 2 * 4
-10 % 3 + 1
-1 + 2 * 3 - 4 / 2
-```
-
-Do not evaluate them.
-
-Only AST structure matters.
-
----
-
-# Mixed precedence example
+Existing lexer behavior remains.
 
 Source:
 
-```ars
-1 + 2 * 3 - 4 / 2
+```ars id="uk3r0c"
+"a >= b and c"
 ```
 
-should structurally correspond to:
+is one StringLiteral.
 
-```text
-SUBTRACT
-├── ADD
-│   ├── 1
-│   └── MULTIPLY
-│       ├── 2
-│       └── 3
-└── DIVIDE
-    ├── 4
-    └── 2
-```
-
-Exact repr is not required.
-
-Test structural node relationships.
-
----
-
-# Grouped mixed expression
-
-Example:
-
-```ars
-(1 + 2) * (3 - 4)
-```
-
-must work using existing grouping plus new binary arithmetic.
+Parser must not inspect string contents.
 
 ---
 
 # Missing right operand
 
-Source:
+All newly implemented binary operators require a right expression.
 
-```ars
-1 +
+Examples:
+
+```ars id="1e0x6x"
+a =
+a !=
+a <
+a <=
+a >
+a >=
+a and
+a or
+a is
+a in
 ```
 
-must fail when parsing the right-hand expression at EOF.
+must fail with ParserError when the RHS is missing.
 
-Raise ParserError.
-
-Do not return an incomplete BinaryExpression.
+No incomplete BinaryExpression is returned.
 
 ---
 
-# Missing right operand before NEWLINE
+# NEWLINE does not continue expression
 
 Physical source:
 
-```ars
-1 +
-2
+```ars id="g7uvji"
+a and
+b
 ```
 
-must fail at NEWLINE.
+must fail when RHS parsing encounters NEWLINE.
 
-Do NOT automatically continue an arithmetic expression across a physical NEWLINE in this milestone.
+Do not add implicit line continuation.
 
-NEWLINE remains statement structure.
-
-Line continuation rules are not being added here.
+Same for comparisons.
 
 ---
 
-# Missing right operand before RPAREN
+# Invalid right-side token
 
 Example:
 
-```ars
-(1 +)
+```ars id="szpeth"
+a = * b
 ```
 
-must fail at RPAREN while trying to parse the right operand.
+must fail because STAR cannot begin a prefix expression.
 
-Do not silently treat the expression as `1`.
+No recovery is required.
 
 ---
 
-# Invalid operator sequence
+# Prefix operators still work on RHS
 
-Source:
+Examples:
 
-```ars
-1 * / 2
+```ars id="q11h7r"
+a = -1
+ready and not failed
 ```
 
-must fail when right-side parsing encounters SLASH in prefix position.
+must parse using existing unary support.
 
-SLASH is not a unary operator.
+For example:
 
-No parser recovery required.
-
----
-
-# Consecutive plus/minus can be valid through unary syntax
-
-Because PLUS/MINUS are valid unary operators:
-
-```ars
-1 + +2
-1 + -2
-1 - -2
-```
-
-can parse successfully.
-
-However remember lexical comment interaction:
-
-```ars
-1--2
-```
-
-contains `--` and therefore the lexer treats the rest of that physical line as a comment.
-
-Do NOT change lexer comment semantics.
-
-To express subtraction of a negative value, use syntax that does not create `--`, for example:
-
-```ars
-1 - -2
-```
-
-with whitespace, or:
-
-```ars
-1 - (-2)
-```
-
-Add a regression test for this interaction if useful.
-
----
-
-# `%` arithmetic versus percentage literal
-
-Lexer already distinguishes:
-
-```ars
-80%
-```
-
-as:
-
-```text
-PERCENTAGE("80%")
-```
-
-and:
-
-```ars
-80 % 3
-```
-
-as:
-
-```text
-NUMBER(80)
-MOD
-NUMBER(3)
-```
-
-Parser must preserve this distinction.
-
-Example:
-
-```ars
-80 % 3
-```
-
-→ BinaryExpression(MODULO)
-
-But:
-
-```ars
-80%
-```
-
-→ PercentageLiteral
-
-Do not change lexer behavior.
-
----
-
-# Percentage operands
-
-Syntactically:
-
-```ars
-80% + 5%
-```
-
-may parse as a BinaryExpression because parser does not type-check.
-
-Whether percentage arithmetic is valid is future validation/runtime behavior.
-
-Do not reject it in Parser.
-
----
-
-# Duration operands
-
-Likewise:
-
-```ars
-3s + 2s
-```
-
-can parse syntactically.
-
-Do not implement duration arithmetic semantics.
-
----
-
-# String operands
-
-Parser may syntactically accept:
-
-```ars
-"a" + "b"
-```
-
-No string concatenation semantics are implemented yet.
-
-Do not evaluate or validate.
-
----
-
-# Comparisons remain unsupported
-
-Do NOT add infix parsing for:
-
-```text
-=
-!=
-<
-<=
->
->=
-```
-
-Source:
-
-```ars
-1 + 2 = 3
-```
-
-must parse the arithmetic left portion:
-
-```text
-1 + 2
-```
-
-and leave:
-
-```text
-EQ
-```
-
-current.
-
-This proves comparison parsing was not accidentally added.
-
----
-
-# Logical operators remain unsupported
-
-Do NOT parse infix:
-
-```text
+```text id="l98y4l"
 AND
-OR
-IS
-IN
+├── ready
+└── UnaryExpression(NOT)
+    └── failed
 ```
+
+---
+
+# Arithmetic remains higher precedence
 
 Example:
 
-```ars
-a + b and c
+```ars id="986foj"
+a = 1 + 2 * 3
 ```
 
-must parse arithmetic `a + b` and leave AND current.
-
-Prefix `not` remains supported from TASK 019.
+must produce EQUAL whose RHS is the complete arithmetic tree.
 
 ---
 
-# Range remains unsupported
+# Mixed comparison and AND/OR
 
 Source:
 
-```ars
-1 + 2..10
+```ars id="hmgcku"
+a = 1 and b != 2 or c >= 3
 ```
 
-must parse arithmetic expression:
+must structurally become:
 
-```text
-1 + 2
+```text id="fjm40e"
+OR
+├── AND
+│   ├── EQUAL
+│   │   ├── a
+│   │   └── 1
+│   └── NOT_EQUAL
+│       ├── b
+│       └── 2
+└── GREATER_EQUAL
+    ├── c
+    └── 3
 ```
-
-and leave RANGE current.
-
-Do not assign RANGE a binding power yet.
 
 ---
 
-# Null coalescing remains unsupported
+# Pratt binding powers
 
-Source:
+Extend the existing focused infix binding-power mapping.
 
-```ars
-1 + 2 ?? fallback
+Do not replace working arithmetic precedence logic unnecessarily.
+
+Conceptually, if arithmetic currently resembles:
+
+```text id="nrrymg"
+* / %    high
++ -      medium
 ```
 
-must leave NULL_COALESCE after parsing arithmetic.
+add lower tiers:
+
+```text id="fsncld"
+comparisons/is/in    lower
+and                  lower again
+or                   lowest of current operators
+```
+
+Exact numeric values remain private implementation details.
+
+---
+
+# Suggested relative binding-power example
+
+A layout conceptually equivalent to:
+
+```text id="1azkvk"
+* / %                  50
++ -                    40
+comparisons/is/in      30
+and                    20
+or                     10
+```
+
+is acceptable.
+
+Do not change to these exact numbers if the existing parser already has another clean scale.
+
+Only relative ordering matters.
+
+---
+
+# Left associativity convention
+
+Reuse the existing Pratt convention from arithmetic expressions.
+
+Do not implement a second associativity algorithm specifically for comparisons/logical operators.
+
+The same `(left_bp, right_bp)` scheme should naturally support these operators.
+
+---
+
+# RANGE remains unsupported
+
+Do NOT give:
+
+```text id="wa768q"
+RANGE
+```
+
+a binding power in this task.
+
+Example:
+
+```ars id="luszjy"
+a = 1..10
+```
+
+under the current partial grammar may parse the expression available before RANGE and leave RANGE current rather than constructing RangeExpression.
+
+Do not add range parsing early.
+
+---
+
+# NULL_COALESCE remains unsupported
+
+Do NOT register:
+
+```text id="a1v48f"
+NULL_COALESCE
+```
+
+as an infix operator yet.
+
+Example:
+
+```ars id="t7k5ro"
+value = fallback ?? null
+```
+
+must not gain `??` semantics during this task.
 
 ---
 
 # Calls/member access remain unsupported
 
-Do NOT add postfix processing.
+Do not implement postfix grammar.
 
-Example:
+Expressions such as:
 
-```ars
-foo + bar()
+```ars id="yshsj6"
+response.code = 200
 ```
 
-current behavior may parse:
+cannot yet be fully parsed because member access is not implemented.
 
-```text
-foo + bar
-```
+Do not add member access just to make comparison examples more realistic.
 
-and leave LPAREN current.
-
-Do not attempt to correct this by adding CallExpression early.
+Use ordinary identifiers in tests.
 
 Likewise:
 
-```ars
-foo + response.data
+```ars id="m7txqw"
+check() = true
 ```
 
-must not gain member-access parsing.
-
-Postfix syntax belongs to a later milestone.
+must not gain call parsing.
 
 ---
 
-# Parser stops at unsupported infix token
+# Statement assignment remains unsupported
 
-The Pratt loop should consume only operators registered for TASK 020.
+Remember:
 
-If current token is not an arithmetic binary operator, expression parsing stops and returns the expression parsed so far.
+```ars id="9syo6l"
+value: 10
+```
 
-This is important for future grammar composition.
+contains COLON and belongs to future statement parsing.
 
-Do not treat every punctuation/operator token as a parser error automatically.
+TASK 021 only handles expression:
+
+```ars id="leaej3"
+value = 10
+```
+
+as equality.
+
+Do not create Assignment AST nodes.
 
 ---
 
-# Binary AST independence
+# Expression parser stopping behavior
 
-`BinaryExpression` and `BinaryOperator` must not depend on:
+If the current token after a completed expression is not an operator supported by the current Pratt table, stop and return the expression.
 
-```text
-TokenType
-Lexer
-Parser
-runtime
-interpreter
+Example:
+
+```ars id="7wb6as"
+a = b ?? fallback
 ```
 
-Parser performs the translation.
+after parsing the currently supported comparison portion, NULL_COALESCE remains current.
+
+This allows future milestones to extend the same Pratt loop incrementally.
 
 ---
 
-# No general precedence registry
+# AST design requirements
 
-Do not create a large future-facing table containing operators not implemented yet.
+`BinaryOperator` remains ARS-owned.
 
-A focused arithmetic mapping is appropriate:
+`BinaryExpression` remains passive data.
 
-conceptually:
+Do NOT:
 
-```python
-_ARITHMETIC_INFIX = {
-    TokenType.PLUS: (...),
-    TokenType.MINUS: (...),
-    TokenType.STAR: (...),
-    TokenType.SLASH: (...),
-    TokenType.MOD: (...),
-}
-```
-
-This mapping belongs in Parser, not AST.
-
-Keep it local and explicit.
+- add `evaluate()`;
+- add Python operator callables;
+- add TokenType fields;
+- store parser state;
+- store lexer Token objects.
 
 ---
 
 # Tests
 
-Add focused AST/parser tests.
+Add focused tests, preferably:
 
-Preferred:
-
-```text
-tests/ast/test_binary_expression.py
-tests/parser/test_arithmetic_expressions.py
+```text id="xio1hp"
+tests/parser/test_comparison_logical_expressions.py
 ```
 
-Do not remove prior expression tests.
+Extend binary AST tests for the new BinaryOperator members if appropriate.
+
+Do not replace arithmetic tests.
 
 ---
 
-# AST tests
+# Required comparison tests
 
-## BinaryOperator members
+## Equality
+
+```ars id="b2214s"
+a = b
+```
+
+Expected BinaryExpression(EQUAL).
+
+---
+
+## Not equal
+
+```ars id="9rf8i3"
+a != b
+```
+
+---
+
+## Less
+
+```ars id="g10cyv"
+a < b
+```
+
+---
+
+## Less or equal
+
+```ars id="32tvdq"
+a <= b
+```
+
+---
+
+## Greater
+
+```ars id="58hny5"
+a > b
+```
+
+---
+
+## Greater or equal
+
+```ars id="5x9wcn"
+a >= b
+```
+
+---
+
+## IS
+
+```ars id="pffjjq"
+value is null
+```
+
+---
+
+## IN
+
+```ars id="bzg2oi"
+port in ports
+```
+
+---
+
+# Required logical tests
+
+## AND
+
+```ars id="fdrakt"
+ready and healthy
+```
+
+---
+
+## OR
+
+```ars id="f34jl6"
+ready or fallback
+```
+
+---
+
+## AND precedence over OR
+
+```ars id="8144v9"
+a or b and c
+```
+
+Verify AND is nested on the right of OR.
+
+---
+
+## Left associativity AND
+
+```ars id="vi8t7n"
+a and b and c
+```
+
+---
+
+## Left associativity OR
+
+```ars id="2gw5rw"
+a or b or c
+```
+
+---
+
+# Arithmetic/comparison precedence tests
+
+## Addition before equality
+
+```ars id="mx5het"
+a + 1 = b
+```
+
+EQUAL.left must be ADD.
+
+---
+
+## Multiplication on comparison RHS
+
+```ars id="hylq63"
+a >= b * 2
+```
+
+GTE.right must be MULTIPLY.
+
+---
+
+## Full arithmetic comparison
+
+```ars id="rfawm7"
+a + 1 >= b * 2
+```
+
+---
+
+# Comparison/logical precedence tests
+
+## Comparison before AND
+
+```ars id="a7phs5"
+usage >= 90% and ready
+```
+
+AND.left must be GTE.
+
+---
+
+## Comparisons before OR
+
+```ars id="ei81xm"
+a = b or c != d
+```
+
+---
+
+## Mixed AND/OR/comparison
+
+```ars id="8c3i03"
+a = 1 and b != 2 or c >= 3
+```
+
+verify exact structural precedence.
+
+---
+
+# Grouping tests
+
+## Group comparison
+
+```ars id="mtgok7"
+(a = b)
+```
+
+must return the comparison BinaryExpression directly.
+
+No grouping AST node.
+
+---
+
+## Group changes logical precedence
+
+```ars id="1nfbvn"
+(a or b) and c
+```
+
+must make OR the left child of AND.
+
+---
+
+## Grouped comparison with arithmetic
+
+```ars id="czgkku"
+(a + 1 = b * 2) and ready
+```
+
+---
+
+# Unary regression
 
 Verify:
 
-```text
-ADD
-SUBTRACT
-MULTIPLY
-DIVIDE
-MODULO
-```
-
-exist with intended ARS spelling.
-
----
-
-## BinaryExpression hierarchy
-
-Verify BinaryExpression is:
-
-```text
-Expression
-Node
-```
-
----
-
-## BinaryExpression fields
-
-Construct directly and verify:
-
-```text
-line
-column
-left
-operator
-right
-```
-
----
-
-## BinaryExpression equality
-
-Equivalent immutable trees compare equal according to existing AST semantics.
-
----
-
-## BinaryExpression immutability
-
-Preserve frozen AST behavior.
-
----
-
-# Parser tests
-
-## Addition
-
-Source:
-
-```ars
-1 + 2
-```
-
-Expected BinaryExpression(ADD).
-
----
-
-## Subtraction
-
-```ars
-10 - 3
-```
-
----
-
-## Multiplication
-
-```ars
-2 * 5
-```
-
----
-
-## Division
-
-```ars
-10 / 2
-```
-
----
-
-## Modulo
-
-```ars
-10 % 3
-```
-
----
-
-## Precedence
-
-Source:
-
-```ars
-1 + 2 * 3
-```
-
-Verify multiplication is right child of ADD.
-
----
-
-## Reverse precedence shape
-
-Source:
-
-```ars
-1 * 2 + 3
-```
-
-must become:
-
-```text
-ADD
-├── MULTIPLY
-│   ├── 1
-│   └── 2
-└── 3
-```
-
----
-
-## Grouping override
-
-```ars
-(1 + 2) * 3
-```
-
-must make ADD the left child of MULTIPLY.
-
----
-
-## Left associativity subtraction
-
-```ars
-10 - 3 - 2
-```
-
-must parse as:
-
-```text
-(10 - 3) - 2
-```
-
----
-
-## Left associativity division
-
-```ars
-20 / 5 / 2
-```
-
-must parse as:
-
-```text
-(20 / 5) / 2
-```
-
----
-
-## Equal precedence mixed multiplication/division
-
-Test:
-
-```ars
-8 / 2 * 4
-```
-
-must associate left.
-
----
-
-## Equal precedence add/subtract
-
-Test:
-
-```ars
-10 + 5 - 3
-```
-
-must associate left.
-
----
-
-## Unary precedence
-
-Source:
-
-```ars
--2 * 3
-```
-
-must have UnaryExpression as left child of MULTIPLY.
-
----
-
-## Unary on right
-
-Source:
-
-```ars
-1 + -2
-```
-
-must have unary MINUS as ADD right child.
-
----
-
-## NOT prefix regression
-
-Ensure existing:
-
-```ars
+```ars id="jslqav"
 not ready
 ```
 
-still parses correctly.
+still works.
 
----
+Verify:
 
-## Nested unary arithmetic
-
-Test:
-
-```ars
-- -2 * +3
+```ars id="qfoxf1"
+ready and not failed
 ```
 
-with lexical spacing required for `--`.
+works through existing unary parsing.
 
----
-
-## Complex precedence
-
-Test:
-
-```ars
-1 + 2 * 3 - 4 / 2
-```
-
-assert the intended AST structure.
-
----
-
-## Grouped complex precedence
-
-Test:
-
-```ars
-(1 + 2) * (3 - 4)
-```
-
----
-
-## Percentage literal regression
-
-Source:
-
-```ars
-80%
-```
-
-must remain PercentageLiteral.
-
----
-
-## MOD operator distinction
-
-Source:
-
-```ars
-80 % 3
-```
-
-must become BinaryExpression(MODULO).
-
----
-
-## Duration operands syntactically allowed
+Use grouping for any precedence-sensitive `not`/comparison combination unless the current spec explicitly defines otherwise.
 
 Example:
 
-```ars
-3s + 2s
+```ars id="00m4fr"
+not (a = b)
 ```
 
-should parse to ADD without semantic validation.
+should work through grouping.
 
 ---
 
-## String operands syntactically allowed
+# Parser does no type checking
 
-Example:
+Verify a syntactically odd expression such as:
 
-```ars
-"a" + "b"
+```ars id="lhensy"
+10 and "hello"
 ```
 
-should parse syntactically.
+can still construct an AST.
+
+Do not reject based on operand types.
 
 ---
 
-## Missing RHS EOF
+# Missing RHS tests
 
-Source:
+Test at least:
 
-```ars
-1 +
+```text id="j0co14"
+"a ="
+"a and"
+"a or"
+"a in"
 ```
 
-must raise ParserError at EOF.
+All must raise ParserError.
 
 ---
 
-## Missing RHS NEWLINE
+# NEWLINE RHS test
 
 Physical source:
 
-```ars
-1 +
-2
+```ars id="7bts4p"
+a and
+b
 ```
 
 must fail at NEWLINE.
 
 ---
 
-## Missing RHS RPAREN
+# Invalid RHS prefix
 
-Source:
-
-```ars
-(1 +)
+```ars id="it3wxb"
+a = * b
 ```
 
-must fail at RPAREN.
+must fail.
 
 ---
 
-## Invalid RHS prefix operator
+# Range remains unsupported
 
-Source:
+Test a form where RANGE remains unconsumed after the expression supported so far.
 
-```ars
-1 * / 2
-```
-
-must fail at SLASH.
+Do not implement RangeExpression.
 
 ---
 
-## Comparison not implemented
+# NULL_COALESCE remains unsupported
 
-Source:
-
-```ars
-1 + 2 = 3
-```
-
-must return arithmetic ADD expression and leave EQ current.
+Verify `??` remains unconsumed/not parsed by this milestone.
 
 ---
 
-## Logical AND not implemented
+# Call/member regression
 
-Source:
-
-```ars
-a + b and c
-```
-
-must leave AND current.
-
----
-
-## Range not implemented
-
-Source:
-
-```ars
-1 + 2..10
-```
-
-must leave RANGE current.
-
----
-
-## Null coalescing not implemented
-
-Source:
-
-```ars
-1 + 2 ?? fallback
-```
-
-must leave NULL_COALESCE current.
-
----
-
-## Call remains unsupported
-
-Verify parser did not introduce call parsing.
-
----
-
-## Member access remains unsupported
-
-Verify parser did not introduce member access.
+Verify no call/member parsing was introduced.
 
 ---
 
 # Lexer → Parser → AST integration
 
-Use real Lexer for representative expressions:
+Use the real Lexer for representative expressions:
 
-```ars
-1 + 2
-1 + 2 * 3
-(1 + 2) * 3
--2 * 4 + 1
-80 % 3
-3s + 2s
+```ars id="4v2cdx"
+status = 200
+usage >= 90%
+ready and healthy
+ready or fallback
+value is null
+port in ports
+usage >= 90% and ready
+a + 1 >= b * 2
+a = 1 and b != 2 or c >= 3
 ```
 
-Verify source passes through:
-
-```text
-SOURCE
- ↓
-LEXER
- ↓
-TOKENS
- ↓
-PARSER
- ↓
-BinaryExpression / UnaryExpression / literals
-```
+Verify complete source → AST structure.
 
 ---
 
-# `--` regression
+# `=` lexical regression
 
-Use real Lexer to confirm:
+Use real Lexer to prove:
 
-```ars
-1--2
+```ars id="bctfq6"
+a = b
 ```
 
-does NOT become subtraction followed by unary minus.
+contains one EQ token and parses equality.
 
-Existing lexer semantics interpret `--` as the start of a comment.
-
-Do not change this.
-
-Test a valid alternative:
-
-```ars
-1 - -2
-```
-
-which should parse as:
-
-```text
-SUBTRACT
-├── 1
-└── UnaryExpression(MINUS)
-    └── 2
-```
+Do not introduce `==`.
 
 ---
 
-# Existing regressions
+# Full regression
 
-All previous:
+Run:
 
-```text
-cursor
-primary
-grouping
-unary
-AST
-lexer
+```text id="j0i5zp"
+python -m pytest
 ```
 
-tests must remain green.
+All lexer, AST, cursor, primary, grouping, unary, and arithmetic tests must remain green.
 
 ---
 
@@ -1586,31 +1277,30 @@ tests must remain green.
 
 Do NOT implement:
 
-- comparison BinaryOperator members;
-- equality parsing;
-- LT/LTE/GT/GTE;
-- logical AND;
-- logical OR;
-- IS;
-- IN;
+- `??`;
 - RangeExpression;
-- NullCoalesceExpression;
-- calls;
-- member access;
-- indexing;
-- collections;
-- assignments;
+- null-coalescing operator AST;
+- call expressions;
+- member expressions;
+- index expressions;
+- list literals;
+- assignment statements;
 - constant declarations;
-- Program;
-- statements;
-- blocks;
+- Program parsing;
+- NEWLINE statement parsing;
+- INDENT/DEDENT block parsing;
 - functions;
 - return;
 - if;
 - loops;
+- collect;
+- except;
+- when;
 - validator;
 - interpreter;
-- runtime.
+- runtime evaluation;
+- comparison evaluation;
+- short-circuit evaluation.
 
 Do not implement the next milestone.
 
@@ -1620,25 +1310,27 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. BinaryOperator exists independently from TokenType.
-2. BinaryExpression exists.
-3. binary + parses.
-4. binary - parses.
-5. binary \* parses.
-6. binary / parses.
-7. binary % parses.
-8. multiplication/division/modulo bind tighter than addition/subtraction.
-9. all arithmetic binary operators are left-associative.
-10. grouping overrides precedence.
-11. unary expressions bind tighter than binary arithmetic.
-12. parser performs no arithmetic evaluation/type checking.
-13. missing RHS reports ParserError.
-14. `%` remains distinct from percentage literals.
-15. `--` comment behavior remains unchanged.
-16. comparison/logical/range/null-coalescing/postfix parsing remains unimplemented.
-17. all existing tests remain green.
-18. full project test suite passes.
-19. no next milestone was implemented.
+1. BinaryOperator contains comparison operators.
+2. BinaryOperator contains IS/IN.
+3. BinaryOperator contains AND/OR.
+4. `=` parses as equality.
+5. `!=`, `<`, `<=`, `>`, `>=` parse.
+6. `is` and `in` parse.
+7. `and` and `or` parse.
+8. arithmetic binds tighter than comparisons.
+9. comparisons bind tighter than AND/OR.
+10. AND binds tighter than OR.
+11. implemented operators use the existing Pratt mechanism.
+12. BinaryExpression remains AST-owned and lexer-independent.
+13. Parser performs no operand type checking.
+14. grouping continues to override precedence.
+15. unary functionality remains intact.
+16. RANGE remains unimplemented.
+17. NULL_COALESCE remains unimplemented.
+18. postfix expressions remain unimplemented.
+19. statements remain unimplemented.
+20. full project suite passes.
+21. no next milestone was implemented.
 
 ---
 
@@ -1648,7 +1340,7 @@ Report:
 
 ## Implemented
 
-Exact BinaryOperator/BinaryExpression and arithmetic parser support.
+Exact comparison/logical BinaryOperator members and parser support.
 
 ## Files changed
 
@@ -1658,38 +1350,45 @@ Exact files changed.
 
 Exact command and result.
 
-## Pratt behavior
+## Precedence
 
-Explain the arithmetic binding powers and left-associativity convention briefly.
+Briefly state the effective current precedence from arithmetic through OR.
+
+## Associativity
+
+State the associativity behavior implemented.
 
 ## AST design
 
-Confirm BinaryOperator is ARS-owned and BinaryExpression does not store TokenType or Python runtime callables.
-
-## Lexer interactions
-
-Confirm `%`/PERCENTAGE and `--`/MINUS behavior remain correct.
+Confirm existing BinaryExpression is reused and no TokenType/Python operator callable is stored in AST.
 
 ## Decisions
 
-Only decisions authorized by this task.
+Only decisions authorized by the task.
 
 ## Ambiguities
 
-Any arithmetic/precedence ambiguity found in ARS 0.0.1.
+Especially report whether ARS 0.0.1 explicitly defines:
+
+- chained comparisons;
+- `not` precedence relative to comparisons;
+- `is not`;
+- `not in`.
+
+Do not silently invent missing semantics.
 
 ## Current pipeline
 
-```text
+```text id="i4ftqs"
 SOURCE → LEXER → TOKENS ✅
 AST FOUNDATION ✅
-PARSER CURSOR ✅
-PRIMARY EXPRESSIONS ✅
-GROUPING ✅
-UNARY EXPRESSIONS ✅
-ARITHMETIC BINARY EXPRESSIONS ✅
-COMPARISONS / LOGIC ❌
-RANGES / NULL COALESCE ❌
+PRIMARY / GROUPING ✅
+UNARY ✅
+ARITHMETIC BINARY ✅
+COMPARISONS ✅
+LOGICAL AND/OR ✅
+RANGE ❌
+NULL COALESCE ❌
 POSTFIX EXPRESSIONS ❌
 STATEMENTS ❌
 INTERPRETER ❌
@@ -1697,6 +1396,6 @@ INTERPRETER ❌
 
 ## Next milestone
 
-`Parser: comparison and logical binary expressions`
+`Parser: null coalescing expression`
 
 Do not implement it.

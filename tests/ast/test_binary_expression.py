@@ -13,13 +13,23 @@ from ars.ast import (
 from ars.tokens import TokenType
 
 
-def test_binary_operator_has_only_arithmetic_infix_members() -> None:
+def test_binary_operator_has_exact_supported_infix_members() -> None:
     assert tuple(BinaryOperator) == (
         BinaryOperator.ADD,
         BinaryOperator.SUBTRACT,
         BinaryOperator.MULTIPLY,
         BinaryOperator.DIVIDE,
         BinaryOperator.MODULO,
+        BinaryOperator.EQUAL,
+        BinaryOperator.NOT_EQUAL,
+        BinaryOperator.LESS,
+        BinaryOperator.LESS_EQUAL,
+        BinaryOperator.GREATER,
+        BinaryOperator.GREATER_EQUAL,
+        BinaryOperator.IS,
+        BinaryOperator.IN,
+        BinaryOperator.AND,
+        BinaryOperator.OR,
     )
     assert tuple(operator.value for operator in BinaryOperator) == (
         "+",
@@ -27,6 +37,16 @@ def test_binary_operator_has_only_arithmetic_infix_members() -> None:
         "*",
         "/",
         "%",
+        "=",
+        "!=",
+        "<",
+        "<=",
+        ">",
+        ">=",
+        "is",
+        "in",
+        "and",
+        "or",
     )
 
 
