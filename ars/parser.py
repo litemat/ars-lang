@@ -1,7 +1,17 @@
-"""Token cursor infrastructure for the future ARS parser."""
+"""Token cursor and basic primary-expression parsing for ARS."""
 
 from collections.abc import Sequence
 
+from ars.ast import (
+    BooleanLiteral,
+    DurationLiteral,
+    Expression,
+    Identifier,
+    NullLiteral,
+    NumberLiteral,
+    PercentageLiteral,
+    StringLiteral,
+)
 from ars.tokens import Token, TokenType
 
 
@@ -11,7 +21,7 @@ class ParserError(Exception):
     def __init__(
         self,
         token: Token,
-        expected: TokenType,
+        expected: TokenType | str,
         message: str | None = None,
     ) -> None:
         self.token = token
@@ -19,8 +29,11 @@ class ParserError(Exception):
         self.actual = token.type
         self.line = token.line
         self.column = token.column
+        expected_name = (
+            expected.name if isinstance(expected, TokenType) else expected
+        )
         self.message = message or (
-            f"Expected {expected.name}, found {token.type.name}"
+            f"Expected {expected_name}, found {token.type.name}"
         )
         super().__init__(
             f"{self.message} at line {self.line}, column {self.column}"
@@ -88,3 +101,56 @@ class Parser:
         """Return whether the current token is the final EOF marker."""
 
         return self.current().type is TokenType.EOF
+
+    def parse_primary(self) -> Expression:
+        """Consume one supported primary token and return its AST node."""
+
+        token = self.current()
+
+        if token.type is TokenType.IDENT:
+            expression: Expression = Identifier(
+                line=token.line,
+                column=token.column,
+                name=token.value,
+            )
+        elif token.type is TokenType.NUMBER:
+            expression = NumberLiteral(
+                line=token.line,
+                column=token.column,
+                value=token.value,
+            )
+        elif token.type is TokenType.STRING:
+            expression = StringLiteral(
+                line=token.line,
+                column=token.column,
+                value=token.value,
+            )
+        elif token.type in (TokenType.TRUE, TokenType.FALSE):
+            expression = BooleanLiteral(
+                line=token.line,
+                column=token.column,
+                value=token.value,
+            )
+        elif token.type is TokenType.NULL:
+            expression = NullLiteral(
+                line=token.line,
+                column=token.column,
+                value=token.value,
+            )
+        elif token.type is TokenType.DURATION:
+            expression = DurationLiteral(
+                line=token.line,
+                column=token.column,
+                value=token.value,
+            )
+        elif token.type is TokenType.PERCENTAGE:
+            expression = PercentageLiteral(
+                line=token.line,
+                column=token.column,
+                value=token.value,
+            )
+        else:
+            raise ParserError(token, "expression")
+
+        self.advance()
+        return expression
