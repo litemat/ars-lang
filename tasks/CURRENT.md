@@ -1,27 +1,29 @@
-# TASK 006 — Lexer: numeric literals
+# TASK 007 — Lexer: duration and percentage literals
 
 ## Goal
 
-Implement ARS numeric literals.
+Implement ARS duration and percentage literals.
 
-This milestone implements ONLY:
-
-- integer literals;
-- decimal floating-point literals.
-
-Examples:
+This milestone implements ONLY lexical recognition of:
 
 ```ars
-0
-1
-443
-1000
-3.14
-0.5
-92.5
+500ms
+3s
+5m
+24h
+
+80%
+92.5%
 ```
 
-Do NOT implement arithmetic operators, negative-number syntax, ranges, percentages, durations, hexadecimal notation, scientific notation, parser semantics, or runtime arithmetic yet.
+using the existing token types:
+
+```text
+DURATION
+PERCENTAGE
+```
+
+Do not implement runtime duration objects, percentage arithmetic, comparisons, parser semantics, operators, or resource thresholds.
 
 ---
 
@@ -32,10 +34,10 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant numeric literal sections of `docs/specs/ARS_0.0.1.md`
+- relevant literal/lexer sections of `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
-- all current lexer tests
+- all existing lexer tests
 
 Current implementation target remains:
 
@@ -43,9 +45,7 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Later versions may be consulted only to avoid architectural dead ends.
-
-Do not implement later-version behavior.
+Do not implement later-version runtime/resource behavior.
 
 ---
 
@@ -54,378 +54,547 @@ Do not implement later-version behavior.
 The lexer currently supports:
 
 - source traversal;
-- 1-based source positions;
-- horizontal whitespace;
-- LF;
-- CRLF;
+- 1-based positions;
+- whitespace;
+- LF / CRLF;
 - NEWLINE;
 - EOF;
 - `--` comments;
 - identifiers;
 - keywords;
-- `true`;
-- `false`;
-- `null`;
-- constant identifiers using `#name`;
-- temporary lexer errors for unsupported constructs.
+- booleans/null;
+- `#constant` identifiers;
+- integer literals;
+- decimal numeric literals;
+- numeric/range compatibility.
 
 Preserve all existing behavior.
 
 ---
 
-# Token type
+# Duration syntax
 
-Numeric literals use the existing:
-
-```text
-TokenType.NUMBER
-```
-
-Do not create separate token types such as:
+The initial ARS duration suffixes are:
 
 ```text
-INTEGER
-FLOAT
-DECIMAL
+ms
+s
+m
+h
 ```
 
-unless the current specification explicitly requires that change.
+Meaning conceptually:
 
-ARS currently uses one lexical NUMBER category.
-
----
-
-# Integer literals
+```text
+ms = milliseconds
+s  = seconds
+m  = minutes
+h  = hours
+```
 
 Examples:
 
 ```ars
-0
-1
-10
-443
-1000
-65535
+500ms
+250ms
+1s
+3s
+5m
+24h
 ```
 
-must emit:
+Each complete duration literal emits ONE:
 
 ```text
-NUMBER
+TokenType.DURATION
 ```
 
-with a Python integer as the token value.
+token.
+
+---
+
+# Duration token value
+
+For this lexer milestone, preserve the exact literal spelling as the token value.
 
 Example:
 
 ```ars
-443
+500ms
 ```
 
 must produce conceptually:
 
 ```python
 Token(
-    TokenType.NUMBER,
-    443,
+    TokenType.DURATION,
+    "500ms",
     line=1,
     column=1,
 )
 ```
 
-NOT:
+Do NOT yet convert it to:
 
-```python
-Token(
-    TokenType.NUMBER,
-    "443",
-    ...
-)
+```text
+Duration(...)
+500
+timedelta(...)
 ```
 
-The lexer is allowed to convert syntactically valid numeric literal text into its primitive numeric value.
+Runtime representation belongs to a later milestone.
 
 ---
 
-# Floating-point literals
+# Decimal durations
 
-ARS decimal floating-point literals use:
+Durations may use the same decimal numeric syntax already supported by NUMBER.
+
+Examples:
+
+```ars
+0.5s
+1.5m
+250.5ms
+```
+
+If the current ARS 0.0.1 specification does not explicitly forbid fractional durations, accept them lexically.
+
+They must produce one DURATION token preserving source spelling.
+
+Example:
+
+```ars
+0.5s
+```
+
+→
 
 ```text
-digits "." digits
+DURATION("0.5s")
+```
+
+Do not introduce new decimal rules.
+
+Reuse the numeric scanning rules already established.
+
+---
+
+# Duration matching priority
+
+Duration detection must happen as part of numeric-literal recognition.
+
+Conceptually:
+
+```text
+numeric component
+      ↓
+check immediate suffix
+      ↓
+ms / s / m / h
+      ↓
+DURATION
+```
+
+Example:
+
+```ars
+500ms
+```
+
+must NOT become:
+
+```text
+NUMBER(500)
+IDENT("ms")
+```
+
+It must be:
+
+```text
+DURATION("500ms")
+```
+
+---
+
+# Longest duration suffix
+
+`ms` must be checked before `m` or `s`.
+
+For:
+
+```ars
+500ms
+```
+
+the suffix is:
+
+```text
+ms
+```
+
+not:
+
+```text
+m
+```
+
+followed by:
+
+```text
+s
+```
+
+Use longest-match behavior.
+
+---
+
+# Duration token boundaries
+
+A duration suffix must end at a lexical boundary.
+
+Valid:
+
+```text
+500ms
+500ms
+500ms\n
+500ms--comment
+```
+
+Do not partially recognize a duration inside a longer identifier-shaped suffix.
+
+For example:
+
+```text
+500msx
+```
+
+must NOT become:
+
+```text
+DURATION("500ms")
+IDENT("x")
+```
+
+simply because `ms` is a valid prefix.
+
+Likewise:
+
+```text
+10seconds
+```
+
+must not be interpreted as `10s` followed by `econds`.
+
+If the existing lexer naturally tokenizes these as NUMBER followed by IDENT, that is acceptable for this milestone unless the specification explicitly requires a lexical error.
+
+Do not invent a new semantic validation layer.
+
+The important requirement is that a DURATION token is emitted only when the suffix itself terminates cleanly.
+
+---
+
+# Percentage syntax
+
+Percentages are numeric components immediately followed by:
+
+```text
+%
 ```
 
 Examples:
 
 ```ars
-3.14
-0.5
-92.5
-100.001
+0%
+1%
+80%
+100%
+92.5%
+0.5%
 ```
 
-must produce `NUMBER` with a Python float value.
+Each complete percentage literal emits ONE:
+
+```text
+TokenType.PERCENTAGE
+```
+
+token.
+
+---
+
+# Percentage token value
+
+Preserve exact source spelling.
 
 Example:
 
 ```ars
-3.14
+92.5%
 ```
 
-conceptually:
+must produce:
 
 ```python
 Token(
-    TokenType.NUMBER,
-    3.14,
+    TokenType.PERCENTAGE,
+    "92.5%",
     line=1,
     column=1,
 )
 ```
 
----
+Do NOT convert it to:
 
-# Required digits
-
-For this milestone, a decimal literal MUST contain digits on both sides of the decimal point.
-
-Valid:
-
-```ars
-0.5
-1.0
+```text
+0.925
 92.5
+Percentage(...)
 ```
 
-Do NOT treat these as decimal literals:
+yet.
+
+Percentage semantics belong to the runtime/parser stages.
+
+---
+
+# Numeric rules are reused
+
+The numeric part of durations and percentages follows the NUMBER rules already implemented.
+
+Therefore valid forms include:
 
 ```text
-.5
-1.
-.
+500ms
+0.5s
+80%
+92.5%
 ```
 
-`.5` is intentionally not supported.
+but forms currently invalid as numbers remain invalid.
 
-ARS should prefer:
+Do NOT newly support:
+
+```text
+.5s
+1.s
+.5%
+1.%
+```
+
+If `.5` is unsupported as NUMBER, it remains unsupported here.
+
+---
+
+# Negative durations and percentages
+
+Negative sign is not part of the literal.
+
+Do NOT lex:
+
+```text
+-5s
+-10%
+```
+
+as single duration/percentage tokens.
+
+Unary minus remains parser territory.
+
+Current lexer may still fail on `-`.
+
+That is correct.
+
+---
+
+# Unknown duration units
+
+Do NOT add units that are not defined for the current milestone.
+
+Do not silently support:
+
+```text
+us
+ns
+d
+w
+mo
+y
+sec
+min
+hour
+```
+
+unless the current ARS 0.0.1 specification explicitly defines them.
+
+Current required suffixes:
+
+```text
+ms
+s
+m
+h
+```
+
+---
+
+# Number versus duration
+
+These must remain distinct:
 
 ```ars
-0.5
+500
+500ms
 ```
 
-This also avoids ambiguity with the language's future dot-based constructs.
+Expected:
 
-Do not implement `DOT` tokenization merely to support invalid/trailing numeric input.
+```text
+NUMBER(500)
+DURATION("500ms")
+EOF
+```
 
 ---
 
-# Negative numbers
+# Number versus percentage
 
-The minus sign is NOT part of a numeric literal.
-
-Conceptually:
+These must remain distinct:
 
 ```ars
--10
+80
+80%
 ```
 
-will eventually become:
+Expected:
 
 ```text
-MINUS
-NUMBER(10)
+NUMBER(80)
+PERCENTAGE("80%")
+EOF
 ```
-
-and unary minus will be handled by the parser/interpreter.
-
-Do NOT emit:
-
-```text
-NUMBER(-10)
-```
-
-from the lexer.
-
-`MINUS` tokenization itself is outside this milestone.
-
-Therefore `-10` may still fail at the unsupported `-` under the current lexer.
-
-That is correct for this task.
 
 ---
 
-# Scientific notation
+# Duration versus identifier
 
-Do NOT implement:
+Existing identifiers must remain unaffected.
 
-```text
-1e3
-1E3
-1.5e4
-2e-3
-```
-
-in this milestone unless the current ARS 0.0.1 specification explicitly requires it.
-
-Do not invent scientific-notation semantics.
-
----
-
-# Numeric separators
-
-Do NOT implement numeric separators such as:
-
-```text
-1_000
-10_000_000
-```
-
-unless explicitly required by the current specification.
-
-The existing identifier handling of `_` must not be altered to accommodate this.
-
----
-
-# Range interaction — CRITICAL
-
-ARS later supports ranges such as:
+Example:
 
 ```ars
-1..1000
-2..1000 by 2
+ms
+timeout
+server5
 ```
 
-The numeric scanner MUST NOT consume the first dot of `..` as a decimal point.
+remain ordinary identifiers.
 
-This task does NOT implement `RANGE`.
-
-However, numeric scanning must already be compatible with it.
-
-When scanning:
-
-```text
-1..1000
-```
-
-the first numeric token must be:
-
-```text
-NUMBER(1)
-```
-
-The scanner must stop BEFORE:
-
-```text
-..
-```
-
-The lexer may then raise the current unsupported-character error at the first `.` because RANGE is not implemented yet.
-
-That is acceptable for this milestone.
-
-What is NOT acceptable is interpreting the beginning as:
-
-```text
-NUMBER(1.0)
-```
-
-or consuming:
-
-```text
-1.
-```
-
-as one number.
+A duration exists only when a valid numeric component is directly followed by a supported unit.
 
 ---
 
-# Decimal point decision
+# Whitespace is not allowed inside literals
 
-A `.` belongs to the current number ONLY when:
-
-1. the scanner already consumed at least one digit;
-2. the next character is `.`;
-3. the character after that is a digit;
-4. the next two characters are NOT `..`.
-
-Conceptually:
+These are NOT single duration literals:
 
 ```text
-digits "." digits
+500 ms
+3 s
 ```
 
-is a float.
-
-But:
+They may tokenize as:
 
 ```text
-digits ".."
+NUMBER
+IDENT
 ```
 
-ends the number before the first dot.
+because whitespace separates tokens.
+
+Likewise:
+
+```text
+80 %
+```
+
+must not become one PERCENTAGE token.
+
+`%` tokenization itself is not part of this milestone.
 
 ---
 
-# Multiple dots
+# Comments interaction
 
-Malformed sequences such as:
+Existing comment handling must remain intact.
 
-```text
-1.2.3
-```
-
-must NOT be accepted as one NUMBER token.
-
-The lexer may recognize:
+Example:
 
 ```text
-NUMBER(1.2)
+"500ms--timeout\n"
 ```
 
-and then fail on the unsupported second `.`.
+Expected:
 
-Do not silently consume malformed numeric text.
+```text
+DURATION("500ms")
+NEWLINE
+EOF
+```
+
+Example:
+
+```text
+"92.5% -- disk usage\n"
+```
+
+Expected:
+
+```text
+PERCENTAGE("92.5%")
+NEWLINE
+EOF
+```
 
 ---
 
-# Leading zeroes
+# Newline interaction
 
-Unless the current ARS specification explicitly forbids them, lexical forms such as:
+Source:
 
-```ars
-00
-01
-0005
-00.5
+```text
+"500ms\n3s\n80%\n92.5%"
 ```
 
-may be accepted as decimal numeric literals.
+must produce:
 
-Do not add semantic restrictions that are not part of the current task.
+```text
+DURATION("500ms")
+NEWLINE
+DURATION("3s")
+NEWLINE
+PERCENTAGE("80%")
+NEWLINE
+PERCENTAGE("92.5%")
+EOF
+```
 
-Their token values should still be ordinary numeric values.
-
-If the specification explicitly defines a different rule, follow it and report it.
+with correct positions.
 
 ---
 
 # Position tracking
 
-NUMBER token position points to the FIRST digit.
+Token position points to the first digit.
 
 Example:
 
 ```text
-"   443"
+"   500ms"
 ```
 
-must emit:
-
-```text
-NUMBER(443)
-```
-
-at:
+must emit DURATION at:
 
 ```text
 line 1
@@ -435,181 +604,100 @@ column 4
 Example:
 
 ```text
-"\n  3.14"
+"\n  92.5%"
 ```
 
-must produce:
-
-```text
-NEWLINE
-NUMBER(3.14)
-EOF
-```
-
-with the number beginning at:
+must emit PERCENTAGE at:
 
 ```text
 line 2
 column 3
 ```
 
-EOF location must remain correct.
+EOF positions must remain correct.
 
 ---
 
-# Comments interaction
+# Range compatibility
 
-Existing comments remain unchanged.
-
-Example:
-
-```text
-"443 -- HTTPS\n"
-```
-
-must produce:
-
-```text
-NUMBER(443)
-NEWLINE
-EOF
-```
-
-Example:
-
-```text
-"3.14--comment"
-```
-
-must produce:
-
-```text
-NUMBER(3.14)
-EOF
-```
-
-The comment begins after the number.
-
----
-
-# Whitespace interaction
-
-Example:
-
-```text
-"1 2 3"
-```
-
-must produce:
-
-```text
-NUMBER(1)
-NUMBER(2)
-NUMBER(3)
-EOF
-```
-
-with correct positions.
-
----
-
-# Newline interaction
-
-Example:
-
-```text
-"10\n20\n3.5"
-```
-
-must produce:
-
-```text
-NUMBER(10)
-NEWLINE
-NUMBER(20)
-NEWLINE
-NUMBER(3.5)
-EOF
-```
-
-with correct positions.
-
----
-
-# Identifier interaction
-
-Do NOT modify identifier rules.
-
-A numeric scanner begins only when the current character is a decimal digit.
-
-Do not allow digits to become identifier-start characters.
-
-Existing:
+Do not regress the existing rule for:
 
 ```ars
-node123
+1..1000
 ```
 
-must remain:
+The numeric scanner must still stop before `..`.
 
-```text
-IDENT("node123")
-```
+Duration/percentage support must not accidentally alter decimal/range handling.
 
-because identifier scanning begins from `n` and consumes the later digits.
+Do NOT implement RANGE in this task.
 
 ---
 
 # Recommended implementation shape
 
-A helper such as:
+Prefer extending the existing numeric scanner rather than building a completely separate competing numeric parser.
 
-```python
-def _consume_number(self) -> Token:
-    ...
-```
-
-is appropriate.
-
-Keep it simple.
-
-Conceptually:
+A reasonable conceptual flow is:
 
 ```text
-consume integer digits
-
-if next characters represent "." + digit
-and NOT "..":
-    consume "."
-    consume fractional digits
-
-convert:
-    int if no decimal point
-    float if decimal point exists
+consume numeric component
+        ↓
+remember source lexeme
+        ↓
+if valid duration suffix follows:
+    consume suffix
+    return DURATION
+        ↓
+if '%' follows:
+    consume %
+    return PERCENTAGE
+        ↓
+otherwise:
+    return NUMBER
 ```
 
-Do not use regular expressions if the existing lexer is cursor-based and a direct scanner is simpler.
+Keep the lexer cursor-based.
 
-Preserve the lexer architecture already established.
+Reuse existing numeric rules.
+
+Avoid regex-based duplicate scanners if they would create two definitions of numeric syntax.
 
 ---
 
-# Error handling
+# Exact-source preservation
 
-This task should not introduce a full diagnostic framework.
+For DURATION and PERCENTAGE values, construct the token value from the exact consumed source slice where practical.
 
-Continue using the existing lexer-level error mechanism for unsupported syntax.
-
-Do not leak raw Python conversion exceptions such as:
+This ensures:
 
 ```text
-ValueError
-IndexError
+500ms
+0.5s
+92.5%
 ```
 
-for valid numeric literals.
+retain their lexical representation.
 
-If an internal conversion could fail, handle it within the lexer abstraction.
+Do not reconstruct them from converted float values because that may alter spelling.
+
+For example:
+
+```text
+1.0s
+```
+
+must remain:
+
+```text
+"1.0s"
+```
+
+not:
+
+```text
+"1s"
+```
 
 ---
 
@@ -617,30 +705,33 @@ If an internal conversion could fail, handle it within the lexer abstraction.
 
 Do NOT implement:
 
-- negative numeric literals;
-- unary operators;
-- PLUS;
-- MINUS;
-- arithmetic expressions;
-- percentages;
-- durations;
-- hexadecimal;
-- binary;
-- octal;
+- Duration runtime class;
+- Percentage runtime class;
+- duration arithmetic;
+- percentage arithmetic;
+- conversions;
+- comparison semantics;
+- threshold semantics;
+- days/weeks/months;
 - scientific notation;
 - numeric separators;
-- `.5`;
-- `1.`;
-- DOT tokenization;
-- RANGE tokenization;
-- `by`;
+- negative literals;
+- arithmetic operators;
+- `%` modulo operator;
+- general punctuation;
+- RANGE;
+- DOT;
+- strings;
+- f-strings;
+- lists;
+- dictionaries;
+- INDENT;
+- DEDENT;
 - parser;
 - AST;
 - validator;
 - interpreter;
 - runtime;
-- arithmetic evaluation;
-- WARN;
 - networking;
 - concurrency.
 
@@ -656,212 +747,336 @@ Add focused tests under:
 tests/lexer/
 ```
 
-Prefer a dedicated file:
+Prefer:
 
 ```text
-tests/lexer/test_numbers.py
+tests/lexer/test_duration_percentage_literals.py
 ```
 
-At minimum test the following.
+or equivalent.
+
+At minimum cover the following.
 
 ---
 
-## Zero
+## Milliseconds
 
 Source:
 
 ```text
-"0"
+"500ms"
 ```
 
 Expected:
 
 ```text
-NUMBER(0)
-EOF
-```
-
-Assert:
-
-```python
-type(token.value) is int
-```
-
----
-
-## Positive integers
-
-Test:
-
-```text
-"1"
-"443"
-"1000"
-"65535"
-```
-
-Each must produce NUMBER with integer value.
-
----
-
-## Float
-
-Source:
-
-```text
-"3.14"
-```
-
-Expected:
-
-```text
-NUMBER(3.14)
-EOF
-```
-
-Assert that the value is a float.
-
----
-
-## Fraction below one
-
-Source:
-
-```text
-"0.5"
-```
-
-Expected:
-
-```text
-NUMBER(0.5)
+DURATION("500ms")
 EOF
 ```
 
 ---
 
-## Multiple numeric literals
+## Seconds
 
 Source:
 
 ```text
-"1 443 3.14 0.5"
+"3s"
 ```
 
 Expected:
 
 ```text
-NUMBER(1)
-NUMBER(443)
-NUMBER(3.14)
-NUMBER(0.5)
+DURATION("3s")
 EOF
 ```
 
-Verify token values and positions.
-
 ---
 
-## Newlines
+## Minutes
 
 Source:
 
 ```text
-"10\n20\n3.5"
+"5m"
 ```
 
 Expected:
 
 ```text
-NUMBER(10)
+DURATION("5m")
+EOF
+```
+
+---
+
+## Hours
+
+Source:
+
+```text
+"24h"
+```
+
+Expected:
+
+```text
+DURATION("24h")
+EOF
+```
+
+---
+
+## Longest suffix
+
+Source:
+
+```text
+"500ms"
+```
+
+must produce exactly one DURATION.
+
+It must not split the suffix.
+
+---
+
+## Fractional duration
+
+Source:
+
+```text
+"0.5s"
+```
+
+Expected:
+
+```text
+DURATION("0.5s")
+EOF
+```
+
+provided current specification does not forbid fractional durations.
+
+---
+
+## Integer percentage
+
+Source:
+
+```text
+"80%"
+```
+
+Expected:
+
+```text
+PERCENTAGE("80%")
+EOF
+```
+
+---
+
+## Decimal percentage
+
+Source:
+
+```text
+"92.5%"
+```
+
+Expected:
+
+```text
+PERCENTAGE("92.5%")
+EOF
+```
+
+---
+
+## Exact spelling
+
+Verify:
+
+```text
+"1.0s"
+```
+
+keeps token value:
+
+```text
+"1.0s"
+```
+
+and:
+
+```text
+"80.0%"
+```
+
+keeps:
+
+```text
+"80.0%"
+```
+
+---
+
+## Mixed literals
+
+Source:
+
+```text
+"500 500ms 80 80%"
+```
+
+Expected:
+
+```text
+NUMBER(500)
+DURATION("500ms")
+NUMBER(80)
+PERCENTAGE("80%")
+EOF
+```
+
+Verify token positions.
+
+---
+
+## Multiple duration units
+
+Source:
+
+```text
+"500ms 3s 5m 24h"
+```
+
+must emit four DURATION tokens.
+
+---
+
+## Comment interaction
+
+Source:
+
+```text
+"500ms--comment\n92.5% -- disk\n"
+```
+
+Expected:
+
+```text
+DURATION
 NEWLINE
-NUMBER(20)
-NEWLINE
-NUMBER(3.5)
-EOF
-```
-
-Verify locations.
-
----
-
-## Leading whitespace
-
-Source:
-
-```text
-"   443"
-```
-
-NUMBER must begin at:
-
-```text
-line 1
-column 4
-```
-
----
-
-## Comments
-
-Source:
-
-```text
-"443 -- HTTPS\n"
-```
-
-Expected:
-
-```text
-NUMBER(443)
+PERCENTAGE
 NEWLINE
 EOF
 ```
 
 ---
 
-## Comment without whitespace
+## Newlines and positions
 
 Source:
 
 ```text
-"3.14--comment"
+"500ms\n  92.5%"
 ```
 
-Expected:
+Verify:
 
 ```text
-NUMBER(3.14)
-EOF
+DURATION at line 1 column 1
+NEWLINE at line 1 column 6
+PERCENTAGE at line 2 column 3
 ```
+
+and correct EOF.
 
 ---
 
-## Integer versus float value
+## Unsupported leading-dot duration
 
-Explicitly verify:
-
-```text
-1
-```
-
-uses an `int` value.
-
-And:
+Source:
 
 ```text
-1.0
+".5s"
 ```
 
-uses a `float` value.
-
-Do not collapse `1.0` to integer `1`.
+must not become DURATION.
 
 ---
 
-## Range compatibility
+## Unsupported trailing-dot duration
 
-This is an architectural regression test.
+Source:
+
+```text
+"1.s"
+```
+
+must not become DURATION.
+
+---
+
+## Unsupported leading-dot percentage
+
+Source:
+
+```text
+".5%"
+```
+
+must not become PERCENTAGE.
+
+---
+
+## Unknown unit does not partially match
+
+Source:
+
+```text
+"500msx"
+```
+
+must not produce:
+
+```text
+DURATION("500ms")
+```
+
+followed by IDENT("x").
+
+Likewise:
+
+```text
+"10seconds"
+```
+
+must not produce DURATION("10s").
+
+Follow existing tokenization/error behavior without adding semantic validation beyond this requirement.
+
+---
+
+## Existing identifiers remain identifiers
+
+Sources:
+
+```text
+"ms"
+"s"
+"timeout"
+```
+
+remain identifiers where applicable.
+
+Do not globally reserve duration suffixes as keywords.
+
+---
+
+## Range regression
 
 Source:
 
@@ -869,136 +1084,27 @@ Source:
 "1..1000"
 ```
 
-RANGE itself is NOT implemented yet.
+must still stop numeric scanning at the first dot.
 
-The lexer is therefore allowed to raise `LexerError`.
+RANGE remains unimplemented.
 
-However, verify by an appropriate focused test or internal behavior that number scanning stops after:
-
-```text
-1
-```
-
-and does NOT treat:
-
-```text
-1.
-```
-
-as a float.
-
-Do not implement RANGE simply to make this source fully tokenize.
-
-If testing a private helper would couple the tests too tightly to implementation, prefer testing the resulting error location.
-
-For:
-
-```text
-1..1000
-```
-
-the unsupported character should be the first `.` at:
-
-```text
-line 1
-column 2
-```
-
-This proves that the numeric scanner consumed only `1`.
-
----
-
-## Leading-dot decimal unsupported
-
-Source:
-
-```text
-".5"
-```
-
-must not become NUMBER.
-
-Under the current milestone it should fail at:
-
-```text
-line 1
-column 1
-```
-
----
-
-## Trailing-dot decimal unsupported
-
-Source:
-
-```text
-"1."
-```
-
-must not be accepted as NUMBER(1.0).
-
-The scanner should produce/consume the integer portion only and then encounter unsupported `.`.
-
-Verify the lexer reports the unsupported dot at:
-
-```text
-line 1
-column 2
-```
-
----
-
-## Malformed multiple dots
-
-Source:
-
-```text
-"1.2.3"
-```
-
-must not become a single NUMBER.
-
-It may consume:
-
-```text
-NUMBER(1.2)
-```
-
-before failing on the second dot.
-
-Verify the failure position if consistent with the architecture.
-
----
-
-## Existing identifier behavior
-
-Ensure:
-
-```text
-"node123"
-```
-
-remains:
-
-```text
-IDENT("node123")
-EOF
-```
+Existing range-compatibility test must continue passing.
 
 ---
 
 ## Regression
 
-Run the entire test suite.
+Run the complete test suite.
 
 All previous tests for:
 
-- token model;
+- tokens;
 - lexer foundation;
 - comments;
 - identifiers;
 - keywords;
-- constant identifiers;
+- constants;
+- numbers;
 
 must continue to pass.
 
@@ -1008,18 +1114,19 @@ must continue to pass.
 
 The task is complete when:
 
-1. Integer literals work.
-2. Decimal float literals work.
-3. NUMBER values use int/float rather than numeric strings.
-4. Source positions are correct.
-5. `.5` is not accepted.
-6. `1.` is not accepted as a float.
-7. Negative-number semantics are not implemented.
-8. Numeric scanning stops before future `..`.
-9. Comments continue to work.
-10. Identifiers continue to work.
-11. All tests pass.
-12. No next milestone was implemented.
+1. `ms`, `s`, `m`, `h` duration literals work.
+2. DURATION is one token.
+3. `%` percentage literals work.
+4. PERCENTAGE is one token.
+5. Decimal numeric rules are reused.
+6. Exact duration/percentage source spelling is retained.
+7. Longest suffix matching handles `ms`.
+8. Unknown longer suffixes are not partially recognized as durations.
+9. Comments/newlines/positions remain correct.
+10. Range compatibility remains intact.
+11. No runtime semantics were implemented.
+12. Entire test suite passes.
+13. No next milestone was implemented.
 
 ---
 
@@ -1041,14 +1148,14 @@ Exact command and result.
 
 ## Decisions
 
-Only decisions already authorized by this task/specification.
+Only decisions authorized by this task/specification.
 
 ## Ambiguities
 
-Any language-design ambiguity discovered.
+Any specification ambiguity discovered.
 
 ## Next milestone
 
-`Lexer: duration and percentage literals`
+`Lexer: string literals`
 
 Do not implement it.

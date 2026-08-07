@@ -3,6 +3,9 @@
 from ars.tokens import Token, TokenType, keyword_type
 
 
+_DURATION_SUFFIXES = ("ms", "s", "m", "h")
+
+
 class LexerError(Exception):
     """Temporary error for input unsupported by the current lexer milestone."""
 
@@ -149,9 +152,37 @@ class Lexer:
             while self._is_decimal_digit(self._peek()):
                 self._advance()
 
+        duration_suffix = self._duration_suffix()
+        if duration_suffix is not None:
+            for _ in duration_suffix:
+                self._advance()
+            return Token(
+                TokenType.DURATION,
+                self._source[start_index : self._index],
+                line,
+                column,
+            )
+
+        if self._peek() == "%":
+            self._advance()
+            return Token(
+                TokenType.PERCENTAGE,
+                self._source[start_index : self._index],
+                line,
+                column,
+            )
+
         text = self._source[start_index : self._index]
         value = float(text) if is_decimal else self._decimal_integer(text)
         return Token(TokenType.NUMBER, value, line, column)
+
+    def _duration_suffix(self) -> str | None:
+        for suffix in _DURATION_SUFFIXES:
+            if self._source.startswith(suffix, self._index) and not (
+                self._is_identifier_part(self._peek(len(suffix)))
+            ):
+                return suffix
+        return None
 
     @staticmethod
     def _decimal_integer(text: str) -> int:
