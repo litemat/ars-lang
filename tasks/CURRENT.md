@@ -1,37 +1,51 @@
-# TASK 023 — Parser: range expressions
+# TASK 024 — Parser: postfix calls and member access
 
 ## Goal
 
-Implement ARS range expressions.
+Implement postfix expression parsing for ARS 0.0.1.
 
-Supported syntax:
-
-```ars
-start..end
-```
-
-and:
+This milestone adds:
 
 ```ars
-start..end by step
+function(...)
+object.member
+object.method(...)
 ```
 
-Examples:
+and arbitrary postfix chaining such as:
 
 ```ars
-1..10
-1..1000
-2..1000 by 2
-start..end
-start + 1..end * 2
-1..10 by -2
+print("hello")
+target.ping()
+target.tcp(443).open()
+factory()(value)
+(config).timeout
 ```
 
-ARS ranges are language-level expressions.
+This is the final major expression-parser milestone before statement parsing begins.
 
-This milestone implements syntax and AST representation only.
+Implement:
 
-Do NOT generate values, iterate, validate step direction, perform bounds checks, or execute ranges.
+- `CallExpression`;
+- `MemberExpression`;
+- zero-argument calls;
+- one or more positional expression arguments;
+- chained calls;
+- chained member access;
+- call/member combinations;
+- postfix precedence above unary and all infix operators.
+
+Do NOT implement:
+
+- indexing;
+- list literals;
+- named/system flags such as `.timeout: 2s`;
+- keyword arguments;
+- assignment statements;
+- Program parsing;
+- blocks;
+- function declarations;
+- interpreter/runtime behavior.
 
 ---
 
@@ -42,29 +56,21 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- range/expression/precedence sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- call/member/postfix/expression sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
 - relevant current parts of `docs/grammar/GRAMMAR.md`
 - `ars/tokens.py`
 - `ars/ast.py`
 - `ars/parser.py`
-- current AST/expression tests
+- all current expression/parser tests
+- current AST tests
 
-Current implementation target:
+Current implementation target remains:
 
 ```text
 ARS 0.0.1
 ```
 
-Authoritative ARS semantics already establish inclusive ranges such as:
-
-```ars
-1..1000
-2..1000 by 2
-```
-
-Parser representation must preserve the syntax necessary for the future interpreter.
-
-If the authoritative specification explicitly conflicts with a precedence decision in this task, report the conflict instead of silently hiding it.
+If the authoritative specification explicitly conflicts with a syntax decision below, report the conflict rather than silently inventing alternative behavior.
 
 ---
 
@@ -84,6 +90,10 @@ unary:
 arithmetic:
     * / %
     + -
+
+ranges:
+    ..
+    .. by ...
 
 comparisons:
     =
@@ -107,231 +117,326 @@ Preserve all existing behavior.
 
 ---
 
-# New AST node
+# New AST nodes
 
 Add:
 
 ```text
-RangeExpression
+MemberExpression
+CallExpression
 ```
 
-deriving from:
+to:
+
+```text
+ars/ast.py
+```
+
+Both derive from:
 
 ```text
 Expression
 ```
+
+Do NOT introduce:
+
+```text
+MethodCallExpression
+FunctionCallExpression
+PropertyAccessExpression
+PostfixExpression
+```
+
+unless the existing AST architecture absolutely requires them.
+
+Composition of MemberExpression and CallExpression is sufficient.
+
+---
+
+# MemberExpression
 
 Conceptual fields:
 
 ```python
 line: int
 column: int
-
-start: Expression
-end: Expression
-step: Expression | None
+object: Expression
+member: str
 ```
 
 Example:
 
 ```ars
-1..10
-```
-
-becomes conceptually:
-
-```text
-RangeExpression
-├── start = NumberLiteral(1)
-├── end   = NumberLiteral(10)
-└── step  = None
-```
-
-Example:
-
-```ars
-2..1000 by 2
+response.data
 ```
 
 becomes:
 
 ```text
-RangeExpression
-├── start = NumberLiteral(2)
-├── end   = NumberLiteral(1000)
-└── step  = NumberLiteral(2)
+MemberExpression
+├── object = Identifier("response")
+└── member = "data"
 ```
 
 ---
 
-# Do NOT store RANGE/BY tokens
+# MemberExpression source position
 
-RangeExpression must not store:
+The entire member expression begins where its object begins.
+
+Example:
+
+```ars
+response.data
+```
+
+MemberExpression starts at the `r` in `response`.
+
+Example:
+
+```ars
+-target.value
+```
+
+the MemberExpression representing `target.value` starts at `target`, while the surrounding UnaryExpression starts at `-`.
+
+Example:
+
+```ars
+(foo).bar
+```
+
+MemberExpression starts where the underlying `foo` expression begins.
+
+Use:
 
 ```text
-TokenType.RANGE
-TokenType.BY
-Token
+object.line
+object.column
 ```
 
-or parser state.
-
-The AST node itself represents the ARS range construct.
+Do not use the DOT position.
 
 ---
 
-# No inclusive flag
+# Member name
 
-ARS 0.0.1 ranges are inclusive by language definition.
+After:
+
+```text
+DOT
+```
+
+require:
+
+```text
+IDENT
+```
+
+for this milestone.
+
+Example:
+
+```ars
+response.data
+```
+
+stores:
+
+```python
+member="data"
+```
+
+Do not store the IDENT Token.
+
+Do not normalize case.
+
+These remain distinct:
+
+```ars
+response.data
+response.Data
+response.DATA
+```
+
+---
+
+# Reserved words after DOT
+
+Do NOT automatically convert arbitrary keyword tokens into member identifiers.
+
+If:
+
+```ars
+object.if
+```
+
+lexes with `IF` rather than IDENT, do not silently reinterpret it as a member name unless the authoritative ARS 0.0.1 specification explicitly permits keyword-named members.
+
+For this task, member syntax expects IDENT.
+
+---
+
+# CallExpression
+
+Conceptual fields:
+
+```python
+line: int
+column: int
+callee: Expression
+arguments: tuple[Expression, ...]
+```
+
+Example:
+
+```ars
+print("hello")
+```
+
+becomes:
+
+```text
+CallExpression
+├── callee = Identifier("print")
+└── arguments
+    └── StringLiteral("hello")
+```
+
+---
+
+# CallExpression source position
+
+A call begins where its callee begins.
+
+Example:
+
+```ars
+print("hello")
+```
+
+CallExpression begins at `print`.
+
+Example:
+
+```ars
+target.ping()
+```
+
+CallExpression begins at `target`, because its callee MemberExpression begins at `target`.
+
+Use:
+
+```text
+callee.line
+callee.column
+```
+
+Do not use LPAREN as the whole call position.
+
+---
+
+# Arguments are immutable
+
+Follow the existing AST design.
+
+Preferred:
+
+```python
+arguments: tuple[Expression, ...]
+```
+
+Do not store a mutable shared list.
+
+Zero arguments:
+
+```ars
+ping()
+```
+
+becomes:
+
+```python
+arguments=()
+```
+
+---
+
+# AST independence
+
+Neither new AST node may store:
+
+```text
+Token
+TokenType
+Parser
+Lexer
+runtime callables
+Python attribute objects
+Python function objects
+```
+
+The AST remains ARS-owned passive syntax data.
+
+---
+
+# No execution behavior
 
 Do NOT add:
 
 ```python
-inclusive: bool
+call()
+invoke()
+evaluate()
+execute()
+getattr()
 ```
 
-to every RangeExpression.
+methods to AST nodes.
 
-That would encode a permanently constant property redundantly.
+Parser builds syntax only.
 
-Future runtime code knows that ARS RangeExpression means an inclusive range.
+The future interpreter will determine:
+
+- how names resolve;
+- how members resolve;
+- which objects are callable;
+- argument semantics;
+- runtime failures.
 
 ---
 
-# Step representation
+# Postfix grammar
 
-When source omits `by`:
+Postfix operators apply after the initial prefix/primary/grouping expression.
 
-```ars
-1..10
-```
-
-store:
-
-```python
-step=None
-```
-
-Do NOT synthesize:
-
-```python
-NumberLiteral(value=1)
-```
-
-inside the parser.
-
-The source did not contain that literal.
-
-The future runtime may interpret:
+Conceptually:
 
 ```text
-step=None
+parse prefix expression
+        ↓
+expression
+        ↓
+while postfix syntax follows:
+    "(" arguments? ")"   → CallExpression
+    "." IDENT            → MemberExpression
+        ↓
+repeat
 ```
 
-as the language's default step.
-
-Parser preserves syntax; runtime supplies runtime defaults.
+This repetition is essential.
 
 ---
 
-# Source position
+# Postfix precedence
 
-RangeExpression begins where its `start` expression begins.
+Postfix syntax binds tighter than unary and every current infix operator.
 
-Example:
-
-```ars
-1..10
-```
-
-RangeExpression begins at the `1`.
-
-Example:
-
-```ars
--10..10
-```
-
-RangeExpression begins at the unary minus.
-
-Conceptually use:
+Effective precedence:
 
 ```text
-start.line
-start.column
-```
+postfix call/member
 
-for the range node.
-
-Do not use the `..` token position.
-
----
-
-# AST immutability
-
-Follow existing AST conventions.
-
-If AST nodes are frozen dataclasses, RangeExpression must also be frozen/immutable.
-
-No mutation or evaluation methods.
-
----
-
-# No runtime semantics
-
-Do NOT implement:
-
-- Python `range`;
-- list generation;
-- iteration;
-- inclusive endpoint calculation;
-- ascending/descending inference;
-- step application;
-- zero-step rejection;
-- negative-step validation;
-- integer-only checks.
-
-Those belong to validator/interpreter/runtime stages.
-
----
-
-# Parser token support
-
-Lexer already provides:
-
-```text
-TokenType.RANGE
-```
-
-for:
-
-```text
-..
-```
-
-and:
-
-```text
-TokenType.BY
-```
-
-for keyword:
-
-```text
-by
-```
-
-Do not modify lexer behavior.
-
----
-
-# Precedence
-
-Introduce RANGE between arithmetic and comparisons.
-
-Effective precedence from tighter to looser becomes:
-
-```text
 unary
 
 * / %
@@ -349,848 +454,992 @@ or
 ??
 ```
 
-This is important for useful ARS expressions.
+Postfix is now the tightest expression syntax.
 
 ---
 
-# Arithmetic endpoints
+# Why postfix must bind tighter than unary
 
-Because arithmetic binds tighter than RANGE:
-
-```ars
-1 + offset..limit * 2
-```
-
-must parse as:
-
-```text
-RangeExpression
-├── ADD
-│   ├── 1
-│   └── offset
-└── MULTIPLY
-    ├── limit
-    └── 2
-```
-
-Do NOT parse this as arithmetic applied outside the range.
-
----
-
-# RANGE before comparisons
-
-Range binds tighter than comparison operators.
-
-This enables:
+Source:
 
 ```ars
-port in 1..10
+-target.value
 ```
 
-to parse as:
+must parse conceptually as:
 
 ```text
-IN
-├── Identifier("port")
-└── RangeExpression
-    ├── 1
-    └── 10
-```
-
-rather than:
-
-```text
-Range(
-    IN(port, 1),
-    10
-)
-```
-
-This ordering is deliberate.
-
----
-
-# Comparison after range
-
-Example:
-
-```ars
-1..10 = allowed
-```
-
-may syntactically become:
-
-```text
-EQUAL
-├── RangeExpression(1, 10)
-└── Identifier("allowed")
-```
-
-Parser does no type checking.
-
----
-
-# Logical/null-coalesce interaction
-
-Because RANGE binds tighter than:
-
-```text
-comparisons
-and
-or
-??
-```
-
-examples such as:
-
-```ars
-1..10 ?? fallback
-```
-
-must use the completed RangeExpression as the left side of NullCoalesceExpression.
-
-Likewise:
-
-```ars
-value ?? 1..10
-```
-
-must allow a RangeExpression on the fallback side.
-
----
-
-# Basic range parsing
-
-When Pratt parsing has already produced the left/start expression and current token is:
-
-```text
-RANGE
-```
-
-the parser should:
-
-1. consume `RANGE`;
-2. parse the range end expression;
-3. optionally consume `BY`;
-4. if BY exists, parse the step expression;
-5. construct RangeExpression.
-
-Integrate this into the existing Pratt expression mechanism.
-
-Do not create a completely separate top-level parser.
-
----
-
-# Endpoint binding
-
-The end expression must accept operators that bind more tightly than RANGE.
-
-Example:
-
-```ars
-1..10 + 5
-```
-
-must mean:
-
-```text
-RangeExpression
-├── 1
-└── ADD
-    ├── 10
-    └── 5
-```
-
-Likewise:
-
-```ars
-1..10 * 2
-```
-
-must put MULTIPLY inside the endpoint.
-
----
-
-# Comparison should remain outside endpoint
-
-Example:
-
-```ars
-1..10 < limit
-```
-
-must parse as:
-
-```text
-LESS
-├── RangeExpression(1, 10)
-└── limit
+UnaryExpression(MINUS)
+└── MemberExpression
+    ├── target
+    └── "value"
 ```
 
 NOT:
 
 ```text
-RangeExpression
-├── 1
-└── LESS(10, limit)
+MemberExpression
+├── UnaryExpression(MINUS, target)
+└── "value"
 ```
 
-This follows the declared precedence.
+Likewise:
+
+```ars
+-notify()
+```
+
+must mean unary minus applied to the CallExpression.
+
+Parser performs no semantic type checking.
 
 ---
 
-# `by` belongs only to RangeExpression
+# Existing unary parser integration
 
-`BY` is not a general binary operator.
+Do not break the existing prefix-binding design.
 
-Do NOT add:
+The operand of a unary operator must be able to consume postfix expressions before returning.
+
+For example:
+
+```ars
+not target.ready
+```
+
+should syntactically become:
 
 ```text
-BinaryOperator.BY
+UnaryExpression(NOT)
+└── MemberExpression
+    ├── target
+    └── "ready"
 ```
 
-Do NOT give BY its own general Pratt binding power.
+Do not add special cases only for these examples.
 
-It is consumed only as optional syntax belonging to an already recognized range.
+Integrate postfix parsing cleanly into the existing expression pipeline.
 
 ---
 
-# Range with step
+# Call syntax
+
+Support:
+
+```ars
+name()
+name(value)
+name(a, b)
+name(a, b, c)
+```
+
+Arguments are normal ARS expressions.
+
+Therefore these should parse:
+
+```ars
+f(1 + 2)
+f(a = b)
+f(1..10)
+f(value ?? fallback)
+f(not ready)
+```
+
+Parser does no argument type validation.
+
+---
+
+# Zero argument call
 
 Source:
 
 ```ars
-1..10 by 2
+ping()
 ```
 
 must produce:
 
 ```text
-RangeExpression
-├── start = 1
-├── end   = 10
-└── step  = 2
+CallExpression
+├── callee = Identifier("ping")
+└── arguments = ()
 ```
 
 ---
 
-# Step may be an expression
-
-Step is an Expression, not just a numeric literal.
-
-These should parse syntactically:
+# One argument
 
 ```ars
-1..10 by step
-1..10 by -1
-1..10 by 1 + offset
-1..10 by 2 * multiplier
+print("hello")
 ```
 
-Parser performs no type validation.
+must produce one StringLiteral argument.
 
 ---
 
-# Step binding
+# Multiple arguments
 
-Arithmetic should be allowed inside the step.
+```ars
+connect(host, 443, 3s)
+```
+
+must produce three arguments in exact source order.
+
+---
+
+# Argument order
+
+Argument ordering must be deterministic and preserved exactly.
+
+Do not use sets or dictionaries.
+
+---
+
+# Full expressions as arguments
+
+Comma terminates the current argument expression at the call-grammar level.
 
 Example:
 
 ```ars
-1..10 by 1 + 1
+f(1 + 2, a ?? fallback, 1..10)
 ```
 
-must produce an ADD expression as `step`.
+must produce exactly three arguments:
 
-Likewise:
-
-```ars
-1..10 by 2 * multiplier
+```text
+ADD(1, 2)
+NullCoalesceExpression(a, fallback)
+RangeExpression(1, 10)
 ```
 
-must produce MULTIPLY as step.
+The Pratt parser should naturally stop at COMMA because COMMA is not an expression infix operator.
 
 ---
 
-# Lower-precedence operators remain outside the range
+# Nested calls
 
-A step parse must not accidentally absorb comparison/logical/null-coalescing operators that occur after the complete range.
-
-Example:
+Support:
 
 ```ars
-1..10 by 2 = expected
+outer(inner(10))
 ```
 
-should parse conceptually as:
+Expected conceptually:
+
+```text
+CallExpression outer
+└── arguments
+    └── CallExpression inner
+        └── 10
+```
+
+---
+
+# Calling call results
+
+Because calls are generic postfix expressions, support:
+
+```ars
+factory()(value)
+```
+
+Conceptually:
+
+```text
+CallExpression
+├── callee = CallExpression
+│   ├── callee = Identifier("factory")
+│   └── arguments = ()
+└── arguments
+    └── Identifier("value")
+```
+
+Do not restrict callee to Identifier.
+
+---
+
+# Grouped callee
+
+This should also parse:
+
+```ars
+(factory)(value)
+```
+
+Grouping returns the inner expression; the following call postfix applies to it.
+
+No GroupingExpression node is introduced.
+
+---
+
+# Member access
+
+Support:
+
+```ars
+response.data
+target.host
+config.timeout
+```
+
+MemberExpression may wrap any expression.
+
+Do not require the object to be Identifier.
+
+---
+
+# Chained member access
+
+Support:
+
+```ars
+response.data.value
+```
+
+Conceptually:
+
+```text
+MemberExpression
+├── object = MemberExpression
+│   ├── response
+│   └── "data"
+└── "value"
+```
+
+Chaining is left-to-right.
+
+---
+
+# Call after member
+
+Support:
+
+```ars
+target.ping()
+```
+
+Conceptually:
+
+```text
+CallExpression
+└── callee = MemberExpression
+    ├── target
+    └── "ping"
+```
+
+Do NOT add MethodCallExpression.
+
+---
+
+# Member after call
+
+Support:
+
+```ars
+load().status
+```
+
+Conceptually:
+
+```text
+MemberExpression
+├── object = CallExpression(load, ())
+└── "status"
+```
+
+---
+
+# Complex postfix chain
+
+Critical ARS case:
+
+```ars
+target.tcp(443).open()
+```
+
+must parse through repeated postfix construction.
+
+Conceptually:
+
+```text
+CallExpression
+└── callee = MemberExpression
+    ├── object = CallExpression
+    │   ├── callee = MemberExpression
+    │   │   ├── object = Identifier("target")
+    │   │   └── member = "tcp"
+    │   └── arguments
+    │       └── NumberLiteral(443)
+    └── member = "open"
+```
+
+Do not special-case network method names.
+
+`tcp`, `open`, `ping` are ordinary member names at Parser level.
+
+---
+
+# Longer chain
+
+The parser architecture should naturally support:
+
+```ars
+a.b().c.d(1, 2).e()
+```
+
+No fixed chain-length limit.
+
+Do not hard-code a maximum number of postfix operations.
+
+---
+
+# Postfix and arithmetic
+
+Source:
+
+```ars
+a.value + b.value * 2
+```
+
+must parse with MemberExpressions as arithmetic operands.
+
+Postfix binds before arithmetic.
+
+---
+
+# Postfix and comparison
+
+Source:
+
+```ars
+response.code = 200
+```
+
+can now parse completely:
 
 ```text
 EQUAL
-├── RangeExpression
-│   ├── start = 1
-│   ├── end   = 10
-│   └── step  = 2
-└── expected
+├── MemberExpression(response, "code")
+└── 200
 ```
 
-Likewise:
-
-```ars
-1..10 by 2 and ready
-```
-
-must allow AND outside the RangeExpression.
+Remember `=` is equality, not assignment.
 
 ---
 
-# Step source positions
+# Postfix and logical operators
 
-The step node retains its own existing source position.
+Example:
 
-RangeExpression itself still starts at `start`.
+```ars
+target.ready and target.healthy
+```
 
-No special step span information is needed.
+must build member expressions before AND.
 
 ---
 
-# Inclusive semantics boundary
+# Postfix and null coalescing
 
-ARS ranges are inclusive.
-
-For example, future runtime interpretation of:
+A previously incomplete realistic ARS expression can now parse:
 
 ```ars
-1..3
+config.timeout ?? 3s
 ```
 
-will represent:
+Expected:
 
 ```text
-1, 2, 3
+NullCoalesceExpression
+├── MemberExpression(config, "timeout")
+└── DurationLiteral("3s")
 ```
 
-rather than Python's half-open range behavior.
+---
 
-However TASK 023 does NOT implement that runtime behavior.
+# Postfix and ranges
 
-Do NOT call Python:
+Postfix endpoints now work:
+
+```ars
+config.start..config.end
+```
+
+Expected RangeExpression with MemberExpression start/end.
+
+Calls may also be range endpoints:
+
+```ars
+start()..end()
+```
+
+Do not execute either call.
+
+---
+
+# Membership with calls
+
+Example:
+
+```ars
+port in target.ports()
+```
+
+may parse syntactically.
+
+No runtime type validation.
+
+---
+
+# Calls in arguments
+
+Support:
+
+```ars
+send(resolve(host), port)
+```
+
+and nested member/call argument expressions.
+
+---
+
+# Empty argument list
+
+After LPAREN, if current token is RPAREN:
+
+```text
+arguments = ()
+```
+
+consume RPAREN and finish call.
+
+Do not call parse_expression() on RPAREN.
+
+---
+
+# Argument parsing algorithm
+
+Conceptually:
+
+```text
+consume LPAREN
+
+if current is RPAREN:
+    consume RPAREN
+    arguments = ()
+else:
+    parse expression
+    while COMMA:
+        consume COMMA
+        parse another expression
+
+    require RPAREN
+```
+
+Use existing:
+
+```text
+match()
+expect()
+ParserError
+```
+
+where appropriate.
+
+---
+
+# Trailing comma
+
+Unless the authoritative ARS 0.0.1 specification explicitly permits trailing commas in call argument lists, do NOT accept:
+
+```ars
+f(1,)
+```
+
+for this milestone.
+
+After COMMA, another expression is required.
+
+Thus:
+
+```ars
+f(1,)
+```
+
+should fail at RPAREN.
+
+Do not silently add trailing-comma grammar.
+
+---
+
+# Leading comma
+
+Source:
+
+```ars
+f(,1)
+```
+
+must fail at COMMA because COMMA cannot begin an expression.
+
+---
+
+# Double comma
+
+Source:
+
+```ars
+f(1,,2)
+```
+
+must fail at the second COMMA.
+
+---
+
+# Missing comma
+
+Source:
+
+```ars
+f(1 2)
+```
+
+must fail when call parsing expects:
+
+```text
+COMMA
+or
+RPAREN
+```
+
+and encounters the second NUMBER.
+
+Do not silently treat adjacent expressions as arguments.
+
+---
+
+# Missing RPAREN
+
+Source:
+
+```ars
+f(1
+```
+
+must raise ParserError at EOF while requiring RPAREN.
+
+---
+
+# Missing RPAREN with multiple args
+
+```ars
+f(1, 2
+```
+
+must likewise fail at EOF.
+
+---
+
+# Empty/incomplete call
+
+Source:
+
+```ars
+f(
+```
+
+must fail at EOF.
+
+Do not create an incomplete CallExpression.
+
+---
+
+# NEWLINE in argument list
+
+Do NOT introduce a new general implicit-line-continuation policy in this milestone.
+
+Existing NEWLINE tokens remain visible.
+
+Unless the authoritative ARS 0.0.1 specification explicitly requires multiline call arguments now, keep this milestone focused on single-line call argument syntax.
+
+Thus a physical NEWLINE encountered where an argument or closing RPAREN is required may produce ParserError.
+
+Do not globally skip NEWLINE inside Parser.
+
+If current specification clearly defines multiline call formatting, implement only the smallest delimiter-local handling required and report that decision explicitly.
+
+---
+
+# Member access errors
+
+These are invalid:
+
+```ars
+response.
+```
+
+```ars
+response.()
+```
+
+After DOT, require IDENT.
+
+Missing member at EOF must raise ParserError.
+
+LPAREN immediately after DOT must raise ParserError.
+
+---
+
+# Member access does not consume invalid member
+
+Use existing `expect(TokenType.IDENT, ...)` semantics.
+
+Do not create an empty member string.
+
+---
+
+# DOT at expression start
+
+Source:
+
+```ars
+.member
+```
+
+must NOT become MemberExpression.
+
+Member access is postfix and requires a left expression.
+
+DOT remains invalid as an ordinary expression-start token.
+
+This is especially important because future ARS named/system flags use forms such as:
+
+```ars
+.timeout: 2s
+.critical
+```
+
+Those are NOT implemented by this task and must not be confused with member access.
+
+---
+
+# Named/system flags are out of scope
+
+Do NOT implement call syntax such as:
+
+```ars
+request(.timeout: 2s)
+```
+
+or:
+
+```ars
+scan(.critical)
+```
+
+during this task.
+
+ARS `.flag` syntax has a separate grammatical role.
+
+Do not reinterpret a leading DOT as an implicit member of some hidden receiver.
+
+---
+
+# Member assignment remains out of scope
+
+Source such as:
+
+```ars
+response.code: 200
+```
+
+belongs to future statement grammar.
+
+This task only parses:
+
+```ars
+response.code
+```
+
+as an expression.
+
+---
+
+# Indexing remains unsupported
+
+Do NOT implement:
+
+```ars
+values[0]
+response["data"]
+```
+
+LBRACKET is not a postfix operator in TASK 024.
+
+Example:
+
+```ars
+values[0]
+```
+
+may parse Identifier("values") and leave LBRACKET current.
+
+Do not add IndexExpression.
+
+---
+
+# List literals remain unsupported
+
+Do not add:
+
+```ars
+[1, 2, 3]
+```
+
+as a primary expression.
+
+This milestone concerns calls/member access only.
+
+---
+
+# Postfix composition algorithm
+
+A clean structure is conceptually:
+
+```text
+_parse_prefix()
+    ↓
+base expression
+    ↓
+_parse_postfix(base)
+    ↓
+possibly chained expression
+```
+
+or equivalent integration into the Pratt parser.
+
+The important requirement is that postfix processing happens before lower-precedence infix operators consume the resulting expression.
+
+Do not rewrite the whole parser if a small extension suffices.
+
+---
+
+# Recommended postfix loop
+
+Conceptually:
 
 ```python
-range(...)
+expression = parse_prefix_base()
+
+while True:
+    if current is LPAREN:
+        expression = parse_call(expression)
+        continue
+
+    if current is DOT:
+        expression = parse_member(expression)
+        continue
+
+    break
 ```
 
-in Parser or AST.
+Then the normal infix Pratt loop operates on the completed postfix expression.
 
-Do not convert endpoint values.
+Exact structure may differ according to existing parser code.
 
 ---
 
-# No Python range object
+# Postfix with unary implementation
 
-Do NOT store:
+Be careful with the existing unary recursion.
 
-```python
-range(...)
+Required parse:
+
+```ars
+-target.ping()
 ```
 
-inside RangeExpression.
+must result in:
 
-AST operands remain Expression nodes.
+```text
+UnaryExpression(MINUS)
+└── CallExpression
+    └── MemberExpression(target, "ping")
+```
+
+This is a critical precedence test.
 
 ---
 
-# Identifier endpoints
+# Grouping plus postfix
 
-These must parse:
-
-```ars
-start..end
-start..end by step
-```
-
-No symbol resolution occurs.
-
----
-
-# Unary endpoints
-
-These must compose with existing unary syntax:
+These should work:
 
 ```ars
--10..10
-1..-10
-1..10 by -1
+(target).ping()
+(target.ping)()
+(factory())()
 ```
-
-Remember lexer comment semantics:
-
-```ars
---10
-```
-
-is a comment and is not double unary minus.
-
-Do not modify lexer.
-
----
-
-# Grouped endpoints
-
-Examples:
-
-```ars
-(1 + 2)..10
-1..(10 + 2)
-(1)..(10)
-```
-
-must work naturally through grouping.
 
 Grouping remains syntax-only.
 
 ---
 
-# Grouped range
+# Literal postfix syntax
 
-Source:
+Parser should not perform type validation.
+
+Therefore if the token grammar permits it, syntax such as:
 
 ```ars
-(1..10)
+"hello".length
 ```
 
-must return RangeExpression directly.
+may construct a MemberExpression.
 
-No GroupingExpression.
+Likewise:
+
+```ars
+1(2)
+```
+
+may syntactically construct a CallExpression.
+
+Whether those operations are valid is future validator/interpreter responsibility.
+
+Do not hard-code type restrictions into Parser.
 
 ---
 
-# Range inside comparison
+# Function call versus grouping
 
-Example:
+Distinguish by parser position.
+
+At expression start:
 
 ```ars
-port in 1..65535
+(10)
 ```
 
-is a critical integration case.
+is grouping.
 
-Expected AST:
+After an already parsed expression:
+
+```ars
+f(10)
+```
+
+LPAREN is call postfix syntax.
+
+No lexer distinction is required.
+
+---
+
+# Call argument source positions
+
+Each argument retains the positions from its own AST expression.
+
+CallExpression begins at its callee.
+
+No argument-span/end-span machinery is required.
+
+---
+
+# Member name source position
+
+For this milestone MemberExpression stores only:
 
 ```text
-BinaryExpression(IN)
-├── Identifier("port")
-└── RangeExpression
-    ├── NumberLiteral(1)
-    ├── NumberLiteral(65535)
-    └── step=None
+object
+member string
 ```
 
-This is one reason RANGE binds more strongly than IN.
-
----
-
-# Range inside equality
-
-Example:
-
-```ars
-candidate = 1..10
-```
-
-IMPORTANT:
-
-At expression level `=` means equality.
-
-Therefore this parses syntactically as:
+Do not add:
 
 ```text
-EQUAL
-├── candidate
-└── RangeExpression(1, 10)
+member_line
+member_column
 ```
 
-It is NOT assignment.
+unless the existing AST diagnostic design already explicitly requires it.
 
-Assignment remains `:` statement syntax.
+The overall node's start position is sufficient for the current AST foundation.
 
 ---
 
-# Range with null coalescing
+# No method binding semantics
 
-Examples:
-
-```ars
-1..10 ?? fallback
-value ?? 1..10
-```
-
-must compose with the existing NullCoalesceExpression.
-
-Because `??` has weaker precedence, the RangeExpression is completed first.
-
----
-
-# Range with logical operators
-
-Example:
-
-```ars
-port in 1..10 and ready
-```
-
-must parse:
+`target.ping()` is syntactically:
 
 ```text
-AND
-├── IN
-│   ├── port
-│   └── Range(1, 10)
-└── ready
+CallExpression(
+    callee=MemberExpression(target, "ping"),
+    arguments=()
+)
 ```
+
+Parser does NOT decide:
+
+- whether `ping` exists;
+- whether it is callable;
+- what `self` means;
+- how target is passed;
+- whether the member is a property or method.
+
+Those are runtime semantics.
 
 ---
 
-# Missing start expression
+# No safe-navigation operator
 
-Source:
-
-```ars
-..10
-```
-
-must fail when expression parsing encounters RANGE as an invalid prefix token.
-
-RANGE has no prefix form.
-
-Do not consume it as a valid expression start.
-
----
-
-# Missing end expression
-
-Source:
-
-```ars
-1..
-```
-
-must:
-
-1. consume the RANGE token after valid start;
-2. attempt to parse end;
-3. encounter EOF;
-4. raise ParserError.
-
-Do not construct incomplete RangeExpression.
-
----
-
-# NEWLINE before end
-
-Physical source:
-
-```ars
-1..
-10
-```
-
-must fail at NEWLINE.
-
-Do not introduce implicit line continuation.
-
----
-
-# Missing end before BY
-
-Source:
-
-```ars
-1.. by 2
-```
-
-must fail while attempting to parse the endpoint at BY.
-
-BY cannot begin an ordinary expression.
-
----
-
-# Missing step
-
-Source:
-
-```ars
-1..10 by
-```
-
-must raise ParserError at EOF.
-
-Do not interpret missing step as default step.
-
-The default applies only when `by` is completely absent.
-
----
-
-# NEWLINE after BY
-
-Physical source:
-
-```ars
-1..10 by
-2
-```
-
-must fail at NEWLINE.
-
----
-
-# Invalid step prefix
-
-Source:
-
-```ars
-1..10 by * 2
-```
-
-must fail at STAR.
-
----
-
-# Step zero is parser-valid
-
-Source:
-
-```ars
-1..10 by 0
-```
-
-must parse syntactically.
-
-Do NOT reject step zero in Parser.
-
-Whether zero is semantically allowed belongs to validator/runtime.
-
----
-
-# Fractional step is parser-valid
-
-Source:
-
-```ars
-1..10 by 0.5
-```
-
-may parse syntactically.
-
-Do not invent integer-only parser restrictions.
-
----
-
-# Duration/percentage endpoints are syntactically possible
-
-Parser may accept:
-
-```ars
-1s..10s
-10%..90% by 5%
-```
-
-because Parser does not perform type validation.
-
-Whether such ranges make semantic sense belongs later.
-
----
-
-# Chained ranges
-
-Do NOT invent Python-style or mathematical chained range semantics for:
-
-```ars
-1..2..3
-```
-
-ARS 0.0.1 defines a range as one start, one end, and optional step.
-
-A RANGE used while another ungrouped RANGE expression has already been completed should not silently become a nested left-associative range.
-
-Prefer to reject an ungrouped chained range with ParserError.
-
-At minimum, it must NOT silently receive ordinary left-associative binary-operator semantics.
-
-If the current parser architecture makes a clean non-associative implementation possible, implement it.
-
-If the authoritative specification explicitly defines chaining, follow the specification and report the difference.
-
----
-
-# No BinaryOperator.RANGE
-
-Do NOT extend BinaryOperator with:
+Do NOT invent:
 
 ```text
-RANGE
+?.
 ```
 
-RangeExpression is a dedicated language node.
+or similar optional chaining.
 
-Like NullCoalesceExpression, its structure/semantics are sufficiently distinct from generic BinaryExpression.
+Bare `?` remains unsupported by lexer.
 
 ---
 
-# Range associativity
+# No keyword arguments
 
-RANGE is conceptually NON-associative.
-
-Valid:
+Do not implement Python-style:
 
 ```ars
-1..10
+connect(port = 443)
 ```
 
-Not implicitly meaningful:
+as keyword arguments.
+
+Within ARS expression grammar `=` is equality.
+
+If used inside a call argument:
 
 ```ars
-1..2..3
+f(a = b)
 ```
 
-Do not apply the existing left-associative arithmetic convention to RANGE.
+it is an equality BinaryExpression argument.
+
+Do not reinterpret it.
 
 ---
 
-# BY without range
+# No named ARS flags yet
 
-Source:
+Likewise do not interpret:
 
 ```ars
-1 by 2
+f(.timeout: 3s)
 ```
 
-must NOT become a binary expression.
+as a normal positional expression.
 
-Parsing the first expression may return NumberLiteral(1) with BY remaining current.
-
-Full statement/program grammar will later determine that the remaining BY makes the overall syntax invalid.
-
-Do not make BY a standalone infix operator.
-
----
-
-# BY as expression start
-
-Source:
-
-```ars
-by 2
-```
-
-must fail because BY cannot begin an expression.
-
----
-
-# Range and calls/member access
-
-Postfix expressions are still not implemented.
-
-Do NOT add them to support sources like:
-
-```ars
-config.start..config.end
-make_start()..make_end()
-```
-
-Use identifiers in current tests.
-
-Postfix syntax is the next major expression layer.
-
----
-
-# Existing arithmetic regression
-
-These must remain unchanged:
-
-```ars
-1 + 2 * 3
-(1 + 2) * 3
--2 * 4 + 1
-```
-
----
-
-# Comparison/logical regression
-
-These remain unchanged:
-
-```ars
-a = b
-a != b
-a or b and c
-ready and not failed
-```
-
----
-
-# Null-coalescing regression
-
-These remain unchanged:
-
-```ars
-a ?? b ?? c
-a or b ?? c
-a ?? b or c
-```
-
-except that range operands are now available.
-
----
-
-# Recommended Pratt integration
-
-Keep using one expression parser.
-
-A focused special branch in the infix loop is appropriate:
-
-```text
-if current token is RANGE and binding power permits:
-    parse end
-    optionally parse BY step
-    construct RangeExpression
-```
-
-Exact implementation should fit the existing parser structure.
-
-Do not rewrite the entire Pratt parser.
-
----
-
-# Range binding power
-
-Introduce one range precedence level satisfying:
-
-```text
-+ -  >  RANGE  >  comparisons/is/in
-```
-
-Exact integer binding-power values remain private.
-
-Do not expose them in AST.
-
----
-
-# Non-associative implementation
-
-If the Pratt implementation uses `(left_bp, right_bp)`, do not assume those values alone necessarily prevent:
-
-```ars
-1..2..3
-```
-
-from becoming left-associated.
-
-Add a small explicit check if necessary.
-
-Keep it local to RANGE handling.
-
-Do not build a general associativity framework just for this task.
+Named/system flags will get their own explicit grammar later.
 
 ---
 
@@ -1199,465 +1448,449 @@ Do not build a general associativity framework just for this task.
 Add focused tests, preferably:
 
 ```text
-tests/ast/test_range_expression.py
-tests/parser/test_range_expressions.py
+tests/ast/test_postfix_expressions.py
+tests/parser/test_postfix_expressions.py
 ```
 
-or equivalent existing organization.
+or equivalent current organization.
 
 Do not remove existing expression tests.
 
 ---
 
-# AST tests
+# AST tests — MemberExpression
 
-## Hierarchy
+Verify:
 
-RangeExpression is:
+- derives from Expression/Node;
+- stores object;
+- stores exact member spelling;
+- line/column equal object start;
+- structurally equal nodes compare equal;
+- immutability remains intact.
+
+---
+
+# AST tests — CallExpression
+
+Verify:
+
+- derives from Expression/Node;
+- stores callee;
+- stores arguments tuple;
+- zero arguments uses `()`;
+- argument order preserved;
+- line/column equal callee start;
+- equality/immutability remain consistent.
+
+---
+
+# Parser test — simple member
+
+```ars
+response.data
+```
+
+must return MemberExpression.
+
+---
+
+# Parser test — chained member
+
+```ars
+response.data.value
+```
+
+must produce nested MemberExpressions.
+
+---
+
+# Parser test — zero-arg call
+
+```ars
+ping()
+```
+
+must return CallExpression with zero arguments.
+
+---
+
+# Parser test — one argument
+
+```ars
+print("hello")
+```
+
+---
+
+# Parser test — multiple arguments
+
+```ars
+connect(host, 443, 3s)
+```
+
+must preserve all three arguments in order.
+
+---
+
+# Parser test — expression arguments
+
+```ars
+f(1 + 2, value ?? fallback, 1..10)
+```
+
+must produce three complete argument AST expressions.
+
+---
+
+# Parser test — nested calls
+
+```ars
+outer(inner(10))
+```
+
+---
+
+# Parser test — call result called again
+
+```ars
+factory()(value)
+```
+
+must produce nested CallExpressions.
+
+---
+
+# Parser test — member call
+
+```ars
+target.ping()
+```
+
+must use composition:
 
 ```text
-Expression
-Node
+CallExpression(MemberExpression(...))
 ```
 
----
-
-## Fields without step
-
-Construct:
-
-```text
-RangeExpression(start=..., end=..., step=None)
-```
-
-and verify all fields.
+not MethodCallExpression.
 
 ---
 
-## Fields with step
-
-Verify an Expression step is preserved.
-
----
-
-## Position
-
-RangeExpression starts at `start.line/start.column`.
-
----
-
-## Equality
-
-Equivalent range AST nodes compare equal under existing value semantics.
-
----
-
-## Immutability
-
-Preserve frozen AST behavior.
-
----
-
-# Parser tests
-
-## Basic numeric range
+# Parser test — member after call
 
 ```ars
-1..10
+load().status
 ```
 
 ---
 
-## Large range
+# Parser test — critical chain
 
 ```ars
-1..1000
+target.tcp(443).open()
+```
+
+verify exact nested structure.
+
+---
+
+# Parser test — longer chain
+
+```ars
+a.b().c.d(1, 2).e()
+```
+
+verify the parser can repeatedly compose postfix operations.
+
+---
+
+# Postfix precedence with unary
+
+```ars
+-target.value
+```
+
+must have MemberExpression inside UnaryExpression.
+
+Test also:
+
+```ars
+-target.ping()
 ```
 
 ---
 
-## Identifier range
+# Postfix precedence with arithmetic
 
 ```ars
-start..end
+a.value + b.value * 2
+```
+
+must preserve normal arithmetic precedence after member parsing.
+
+---
+
+# Postfix with comparison
+
+```ars
+response.code = 200
+```
+
+must have MemberExpression on equality left side.
+
+---
+
+# Postfix with logical
+
+```ars
+target.ready and target.healthy
 ```
 
 ---
 
-## Range with step
+# Postfix with null coalescing
 
 ```ars
-2..1000 by 2
+config.timeout ?? 3s
+```
+
+must now parse fully.
+
+---
+
+# Postfix with range
+
+```ars
+config.start..config.end
+```
+
+must produce MemberExpressions as range endpoints.
+
+Test:
+
+```ars
+start()..end()
+```
+
+as well.
+
+---
+
+# Grouped postfix
+
+Test:
+
+```ars
+(target).ping()
+```
+
+and:
+
+```ars
+(factory)(value)
 ```
 
 ---
 
-## Identifier step
+# Leading DOT rejected
 
 ```ars
-start..end by step
+.member
 ```
+
+must fail as an expression start.
+
+Do not turn it into MemberExpression.
 
 ---
 
-## Unary endpoint
+# Missing member
 
 ```ars
--10..10
-```
-
----
-
-## Unary end
-
-```ars
-1..-10
-```
-
----
-
-## Negative step
-
-```ars
-10..1 by -1
-```
-
----
-
-## Arithmetic start
-
-```ars
-1 + offset..10
-```
-
-start must be ADD.
-
----
-
-## Arithmetic end
-
-```ars
-1..10 + offset
-```
-
-end must be ADD.
-
----
-
-## Arithmetic both sides
-
-```ars
-1 + offset..limit * 2
-```
-
-verify exact shape.
-
----
-
-## Arithmetic step
-
-```ars
-1..10 by 1 + 1
-```
-
-step must be ADD.
-
----
-
-## Grouped range
-
-```ars
-(1..10)
-```
-
-must return RangeExpression directly.
-
----
-
-## Grouped endpoint
-
-```ars
-1..(10 + 2)
-```
-
----
-
-## Membership in range
-
-```ars
-port in 1..65535
-```
-
-must have RangeExpression as RHS of BinaryExpression(IN).
-
----
-
-## Range then comparison
-
-```ars
-1..10 < limit
-```
-
-must have RangeExpression as left operand of LESS.
-
----
-
-## Range with logical expression
-
-```ars
-port in 1..10 and ready
-```
-
-must produce AND whose left child is IN whose RHS is RangeExpression.
-
----
-
-## Range and null coalescing
-
-```ars
-1..10 ?? fallback
-```
-
-NullCoalesceExpression.left must be RangeExpression.
-
----
-
-## Range as fallback
-
-```ars
-value ?? 1..10
-```
-
-NullCoalesceExpression.right must be RangeExpression.
-
----
-
-## Step followed by comparison
-
-```ars
-1..10 by 2 = expected
-```
-
-the comparison must be outside the RangeExpression.
-
----
-
-## Step followed by AND
-
-```ars
-1..10 by 2 and ready
-```
-
-AND must be outside the RangeExpression.
-
----
-
-## No step synthesizing
-
-For:
-
-```ars
-1..10
-```
-
-verify:
-
-```text
-step is None
-```
-
-not NumberLiteral(1).
-
----
-
-## Step zero parser-valid
-
-```ars
-1..10 by 0
-```
-
-must parse.
-
----
-
-## Fractional step parser-valid
-
-```ars
-1..10 by 0.5
-```
-
-must parse.
-
----
-
-## Missing start
-
-```ars
-..10
+response.
 ```
 
 must raise ParserError.
 
 ---
 
-## Missing end
+# Invalid member token
 
 ```ars
-1..
+response.()
 ```
 
 must raise ParserError.
 
 ---
 
-## Missing end before BY
+# Empty call
 
 ```ars
-1.. by 2
+f()
 ```
 
-must raise ParserError.
+must succeed.
 
 ---
 
-## Missing step
+# Leading comma
 
 ```ars
-1..10 by
-```
-
-must raise ParserError.
-
----
-
-## Invalid step
-
-```ars
-1..10 by * 2
-```
-
-must raise ParserError.
-
----
-
-## NEWLINE before end
-
-Physical:
-
-```ars
-1..
-10
+f(,1)
 ```
 
 must fail.
 
 ---
 
-## NEWLINE after BY
+# Trailing comma
 
-Physical:
+Unless specification explicitly allows it:
 
 ```ars
-1..10 by
-2
+f(1,)
 ```
 
 must fail.
 
 ---
 
-## BY without range
+# Double comma
 
 ```ars
-1 by 2
+f(1,,2)
 ```
 
-must NOT become a RangeExpression or BinaryExpression.
-
-The first expression may parse as NumberLiteral(1) and leave BY current.
+must fail.
 
 ---
 
-## Chained range
+# Missing comma
 
 ```ars
-1..2..3
+f(1 2)
 ```
 
-must not silently become an ordinary left-associated nested range.
+must fail.
 
-Prefer ParserError for an ungrouped chained range.
+---
+
+# Missing RPAREN
+
+```ars
+f(1
+```
+
+must fail at EOF.
+
+---
+
+# Incomplete empty call
+
+```ars
+f(
+```
+
+must fail at EOF.
+
+---
+
+# Nested missing RPAREN
+
+```ars
+outer(inner(1)
+```
+
+must produce ParserError rather than raw IndexError.
+
+---
+
+# Indexing remains unsupported
+
+```ars
+values[0]
+```
+
+must not produce IndexExpression.
+
+Verify the parser leaves LBRACKET current after the currently supported expression.
+
+---
+
+# Named flag remains unsupported
+
+A leading:
+
+```text
+DOT
+```
+
+inside an argument position must not magically become member syntax without a left receiver.
+
+Do not implement `.timeout` flags.
 
 ---
 
 # Lexer → Parser → AST integration
 
-Use the real Lexer for representative inputs:
+Use the real Lexer for representative expressions:
 
 ```ars
-1..10
-2..1000 by 2
-start..end
--10..10
-1 + offset..limit * 2
-1..10 by -1
-port in 1..65535
-port in 1..10 and ready
-1..10 ?? fallback
-value ?? 1..10
+print("hello")
+target.ping()
+target.tcp(443).open()
+response.data
+response.code = 200
+config.timeout ?? 3s
+config.start..config.end
+start()..end()
+f(1 + 2, value ?? fallback, 1..10)
+-target.ping()
 ```
 
-Verify complete:
+Verify the complete path:
 
 ```text
 SOURCE
  ↓
 LEXER
  ↓
-RANGE / BY tokens
+TOKENS
  ↓
-PRATT PARSER
+PRATT + POSTFIX PARSER
  ↓
-RangeExpression
+AST
 ```
 
 ---
 
-# Lexer regression
+# Existing regression
 
-Confirm:
-
-```ars
-1..10
-```
-
-still lexes RANGE as one token.
-
-Do not modify numeric scanning.
-
-In particular:
-
-```ars
-1.5
-```
-
-remains NUMBER(float).
-
-And:
-
-```ars
-1..5
-```
-
-remains:
+Run every existing:
 
 ```text
-NUMBER RANGE NUMBER
+lexer
+AST
+cursor
+primary
+grouping
+unary
+arithmetic
+comparison
+logical
+null-coalescing
+range
 ```
+
+test.
+
+Do not alter their expected semantics merely to simplify postfix implementation.
 
 ---
 
-# Existing full regression
+# Full regression
 
 Run:
 
@@ -1665,7 +1898,7 @@ Run:
 python -m pytest
 ```
 
-All previous lexer, AST, cursor, primary, grouping, unary, arithmetic, comparison/logical, and null-coalescing tests must remain green.
+All tests must remain green.
 
 ---
 
@@ -1673,26 +1906,32 @@ All previous lexer, AST, cursor, primary, grouping, unary, arithmetic, compariso
 
 Do NOT implement:
 
-- runtime range generation;
-- Python range conversion;
-- inclusive endpoint execution;
-- iterator behavior;
-- step validation;
-- type checking;
-- calls;
-- member access;
-- indexing;
+- IndexExpression;
+- `[]` postfix indexing;
 - list literals;
+- dictionaries;
+- named/system `.flags`;
+- keyword arguments;
+- trailing commas unless explicitly required by the current specification;
 - Program parsing;
-- assignment statements;
+- statement parsing;
+- assignments;
 - constant declarations;
-- for statements;
-- loop statements;
-- blocks;
+- NEWLINE statement handling;
+- INDENT/DEDENT blocks;
 - functions;
+- return;
+- if;
+- for;
+- loop;
+- collect;
+- except;
+- when;
 - validator;
 - interpreter;
-- runtime.
+- runtime;
+- member resolution;
+- call execution.
 
 Do not implement the next milestone.
 
@@ -1702,27 +1941,27 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. RangeExpression exists.
-2. start/end/step are AST expressions.
-3. omitted step is stored as None.
-4. RANGE parses through the existing expression parser.
-5. optional BY step parses.
-6. arithmetic binds tighter than RANGE.
-7. RANGE binds tighter than comparisons/is/in.
-8. range composes with logical operators.
-9. range composes with null coalescing.
-10. `port in 1..10` parses with the range as the IN RHS.
-11. unary expressions work in range fields.
-12. Parser performs no runtime/type/step validation.
-13. ranges remain inclusive as a language semantic but are not executed yet.
-14. BY is not introduced as a generic BinaryOperator.
-15. RANGE is not introduced as BinaryOperator.
-16. malformed ranges raise ParserError.
-17. ungrouped chained ranges do not silently receive ordinary left-associative semantics.
-18. postfix expressions remain unimplemented.
-19. statements remain unimplemented.
-20. all existing tests remain green.
-21. full project test suite passes.
+1. MemberExpression exists.
+2. CallExpression exists.
+3. AST nodes remain lexer/runtime independent.
+4. simple member access parses.
+5. chained member access parses.
+6. zero/multi-argument calls parse.
+7. arguments are full expressions.
+8. nested calls parse.
+9. calls can apply to arbitrary expression results.
+10. member access can apply to arbitrary expression results.
+11. repeated call/member chaining works.
+12. `target.tcp(443).open()` produces compositional AST.
+13. postfix binds tighter than unary.
+14. postfix binds tighter than every infix operator.
+15. grouping composes with postfix.
+16. calls/member access compose with ranges and `??`.
+17. missing members/call delimiters produce ParserError.
+18. named/system flags remain unimplemented.
+19. indexing remains unimplemented.
+20. statements remain unimplemented.
+21. full test suite passes.
 22. no next milestone was implemented.
 
 ---
@@ -1733,7 +1972,7 @@ Report:
 
 ## Implemented
 
-Exact RangeExpression and parser support added.
+Exact MemberExpression / CallExpression and postfix parsing functionality.
 
 ## Files changed
 
@@ -1745,71 +1984,91 @@ Exact command and result.
 
 ## AST design
 
-Confirm RangeExpression contains:
+Confirm:
 
 ```text
-start
-end
-step
+target.ping()
 ```
 
-and stores no TokenType/Token/Python range object.
-
-## Precedence
-
-Confirm effective current precedence:
+is represented through composition of:
 
 ```text
+MemberExpression
+CallExpression
+```
+
+with no MethodCallExpression.
+
+## Postfix precedence
+
+Confirm current precedence:
+
+```text
+postfix call/member
 unary
 * / %
 + -
 ..
-= != < <= > >= is in
+comparisons/is/in
 and
 or
 ??
 ```
 
-## Range semantics boundary
+## Chaining
+
+Confirm representative:
+
+```ars
+target.tcp(443).open()
+```
+
+works without special-casing network names.
+
+## Semantics boundary
+
+Confirm Parser does not resolve members, invoke calls, or validate callable/member types.
+
+## Unsupported syntax
 
 Confirm:
 
-- parser does not generate values;
-- parser does not validate range types;
-- parser does not validate step;
-- inclusive behavior is deferred to runtime.
-
-## BY behavior
-
-Confirm BY is syntax local to RangeExpression and is not a generic binary operator.
+- indexing not implemented;
+- named/system flags not implemented;
+- statements not implemented.
 
 ## Ambiguities
 
-Report any conflict in ARS 0.0.1 regarding:
+Report any specification ambiguity involving:
 
-- RANGE precedence;
-- range chaining;
-- step grammar.
+- trailing commas;
+- multiline call arguments;
+- keyword member names;
+- call argument grammar.
 
 ## Current pipeline
 
 ```text
 SOURCE → LEXER → TOKENS ✅
-AST FOUNDATION ✅
-PRIMARY / GROUPING ✅
-UNARY ✅
-ARITHMETIC ✅
-RANGES ✅
-COMPARISONS ✅
-LOGICAL ✅
-NULL COALESCING ✅
-POSTFIX EXPRESSIONS ❌
+
+EXPRESSION PARSER
+├── primary ✅
+├── grouping ✅
+├── postfix calls/member ✅
+├── unary ✅
+├── arithmetic ✅
+├── ranges ✅
+├── comparisons ✅
+├── logic ✅
+└── null coalescing ✅
+
 STATEMENTS ❌
+PROGRAM ❌
 INTERPRETER ❌
 ```
 
 ## Next milestone
 
-`Parser: postfix calls and member access`
+`Parser: assignment and expression statements`
 
 Do not implement it.

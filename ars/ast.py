@@ -22,6 +22,22 @@ class Expression(Node):
     """Base category for ARS expression nodes."""
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MemberExpression(Expression):
+    """An ARS member access with an unevaluated receiver."""
+
+    object: Expression
+    member: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CallExpression(Expression):
+    """An ARS call with an unevaluated callee and positional arguments."""
+
+    callee: Expression
+    arguments: tuple[Expression, ...] = ()
+
+
 class UnaryOperator(Enum):
     """Operators supported by ARS unary expressions."""
 

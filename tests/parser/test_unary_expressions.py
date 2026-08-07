@@ -2,7 +2,9 @@ import pytest
 
 from ars.ast import (
     BooleanLiteral,
+    CallExpression,
     Identifier,
+    MemberExpression,
     NumberLiteral,
     RangeExpression,
     StringLiteral,
@@ -285,7 +287,7 @@ def test_other_arithmetic_operators_are_not_prefix_operators(
 
 
 @pytest.mark.parametrize(
-    ("source", "expected", "remaining_type"),
+    ("source", "expected"),
     [
         (
             "-notify()",
@@ -293,9 +295,13 @@ def test_other_arithmetic_operators_are_not_prefix_operators(
                 line=1,
                 column=1,
                 operator=UnaryOperator.MINUS,
-                operand=Identifier(line=1, column=2, name="notify"),
+                operand=CallExpression(
+                    line=1,
+                    column=2,
+                    callee=Identifier(line=1, column=2, name="notify"),
+                    arguments=(),
+                ),
             ),
-            TokenType.LPAREN,
         ),
         (
             "not response.ready",
@@ -303,21 +309,24 @@ def test_other_arithmetic_operators_are_not_prefix_operators(
                 line=1,
                 column=1,
                 operator=UnaryOperator.NOT,
-                operand=Identifier(line=1, column=5, name="response"),
+                operand=MemberExpression(
+                    line=1,
+                    column=5,
+                    object=Identifier(line=1, column=5, name="response"),
+                    member="ready",
+                ),
             ),
-            TokenType.DOT,
         ),
     ],
 )
-def test_future_infix_and_postfix_syntax_remains_unconsumed(
+def test_postfix_syntax_binds_inside_unary_operand(
     source: str,
     expected: UnaryExpression,
-    remaining_type: TokenType,
 ) -> None:
     parser = parser_for(source)
 
     assert parser.parse_expression() == expected
-    assert parser.current().type is remaining_type
+    assert parser.is_at_end() is True
 
 
 def test_unary_expression_composes_as_range_start() -> None:

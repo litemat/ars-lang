@@ -3,9 +3,11 @@ import pytest
 from ars.ast import (
     BinaryExpression,
     BinaryOperator,
+    CallExpression,
     DurationLiteral,
     Expression,
     Identifier,
+    MemberExpression,
     NumberLiteral,
     PercentageLiteral,
     RangeExpression,
@@ -341,22 +343,20 @@ def test_invalid_arithmetic_rhs_reports_parser_error(
 
 
 @pytest.mark.parametrize(
-    ("source", "remaining_type"),
+    ("source", "right_type"),
     [
-        ("foo + bar()", TokenType.LPAREN),
-        ("foo + response.data", TokenType.DOT),
+        ("foo + bar()", CallExpression),
+        ("foo + response.data", MemberExpression),
     ],
 )
-def test_unsupported_infix_and_postfix_tokens_remain_current(
-    source: str, remaining_type: TokenType
+def test_postfix_expression_composes_on_arithmetic_rhs(
+    source: str, right_type: type[Expression]
 ) -> None:
-    parser = parser_for(source)
-
-    expression = parser.parse_expression()
+    expression = parse_complete(source)
 
     assert isinstance(expression, BinaryExpression)
     assert expression.operator is BinaryOperator.ADD
-    assert parser.current().type is remaining_type
+    assert isinstance(expression.right, right_type)
 
 
 def test_arithmetic_expression_composes_as_range_start() -> None:

@@ -6,9 +6,11 @@ from ars.ast import (
     BinaryExpression,
     BinaryOperator,
     BooleanLiteral,
+    CallExpression,
     DurationLiteral,
     Expression,
     Identifier,
+    MemberExpression,
     NullCoalesceExpression,
     NullLiteral,
     NumberLiteral,
@@ -191,7 +193,7 @@ class Parser:
     def parse_expression(self, min_binding_power: int = 0) -> Expression:
         """Parse one expression using the implemented Pratt operators."""
 
-        left = self._parse_prefix()
+        left = self._parse_postfix(self._parse_prefix())
 
         while True:
             if self.check(TokenType.RANGE):
@@ -252,6 +254,59 @@ class Parser:
             )
 
         return left
+
+    def _parse_postfix(self, expression: Expression) -> Expression:
+        while True:
+            if self.check(TokenType.LPAREN):
+                expression = self._parse_call(expression)
+                continue
+
+            if self.check(TokenType.DOT):
+                expression = self._parse_member(expression)
+                continue
+
+            return expression
+
+    def _parse_call(self, callee: Expression) -> CallExpression:
+        self.expect(TokenType.LPAREN)
+        arguments: list[Expression] = []
+        self._skip_call_newlines()
+
+        if not self.check(TokenType.RPAREN):
+            arguments.append(self.parse_expression())
+            self._skip_call_newlines()
+            while self.match(TokenType.COMMA):
+                self._skip_call_newlines()
+                arguments.append(self.parse_expression())
+                self._skip_call_newlines()
+
+        self.expect(
+            TokenType.RPAREN,
+            "Expected ',' or ')' after call argument",
+        )
+        return CallExpression(
+            line=callee.line,
+            column=callee.column,
+            callee=callee,
+            arguments=tuple(arguments),
+        )
+
+    def _skip_call_newlines(self) -> None:
+        while self.match(TokenType.NEWLINE):
+            pass
+
+    def _parse_member(self, receiver: Expression) -> MemberExpression:
+        self.expect(TokenType.DOT)
+        member = self.expect(
+            TokenType.IDENT,
+            "Expected member name after '.'",
+        )
+        return MemberExpression(
+            line=receiver.line,
+            column=receiver.column,
+            object=receiver,
+            member=member.value,
+        )
 
     def _parse_prefix(self) -> Expression:
         operator_token = self.current()

@@ -4,9 +4,11 @@ from ars.ast import (
     BinaryExpression,
     BinaryOperator,
     BooleanLiteral,
+    CallExpression,
     DurationLiteral,
     Expression,
     Identifier,
+    MemberExpression,
     NullCoalesceExpression,
     NullLiteral,
     NumberLiteral,
@@ -329,20 +331,38 @@ def test_range_before_coalesce_becomes_left_operand() -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "remaining_type"),
+    ("source", "expected"),
     [
-        ("loaded ?? fallback()", TokenType.LPAREN),
-        ("config.timeout ?? 3s", TokenType.DOT),
+        (
+            "loaded ?? fallback()",
+            coalesce(
+                identifier("loaded", 1),
+                CallExpression(
+                    line=1,
+                    column=11,
+                    callee=identifier("fallback", 11),
+                    arguments=(),
+                ),
+            ),
+        ),
+        (
+            "config.timeout ?? 3s",
+            coalesce(
+                MemberExpression(
+                    line=1,
+                    column=1,
+                    object=identifier("config", 1),
+                    member="timeout",
+                ),
+                DurationLiteral(line=1, column=19, value="3s"),
+            ),
+        ),
     ],
 )
-def test_postfix_expressions_remain_unsupported(
-    source: str, remaining_type: TokenType
+def test_postfix_expressions_compose_with_null_coalesce(
+    source: str, expected: NullCoalesceExpression
 ) -> None:
-    parser = parser_for(source)
-
-    parser.parse_expression()
-
-    assert parser.current().type is remaining_type
+    assert parse_complete(source) == expected
 
 
 def test_real_lexer_emits_one_null_coalesce_token() -> None:

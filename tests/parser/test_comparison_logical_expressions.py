@@ -3,9 +3,11 @@ import pytest
 from ars.ast import (
     BinaryExpression,
     BinaryOperator,
+    CallExpression,
     DurationLiteral,
     Expression,
     Identifier,
+    MemberExpression,
     NullLiteral,
     NumberLiteral,
     PercentageLiteral,
@@ -473,19 +475,20 @@ def test_range_binds_tighter_on_equality_rhs() -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "remaining_type"),
+    ("source", "left_type"),
     [
-        ("check() = true", TokenType.LPAREN),
-        ("response.code = 200", TokenType.DOT),
+        ("check() = true", CallExpression),
+        ("response.code = 200", MemberExpression),
     ],
 )
-def test_postfix_expressions_remain_unsupported(
-    source: str, remaining_type: TokenType
+def test_postfix_expression_composes_on_comparison_lhs(
+    source: str, left_type: type[Expression]
 ) -> None:
-    parser = parser_for(source)
+    expression = parse_complete(source)
 
-    assert isinstance(parser.parse_expression(), Identifier)
-    assert parser.current().type is remaining_type
+    assert isinstance(expression, BinaryExpression)
+    assert expression.operator is BinaryOperator.EQUAL
+    assert isinstance(expression.left, left_type)
 
 
 def test_colon_remains_outside_expression_assignment() -> None:

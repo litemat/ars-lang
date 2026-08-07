@@ -2,9 +2,11 @@ import pytest
 
 from ars.ast import (
     BooleanLiteral,
+    CallExpression,
     DurationLiteral,
     Expression,
     Identifier,
+    MemberExpression,
     NullLiteral,
     NumberLiteral,
     PercentageLiteral,
@@ -170,27 +172,35 @@ def test_unexpected_closing_parenthesis_is_not_an_expression() -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "expected", "remaining_type"),
+    ("source", "expected"),
     [
         (
             'print("x")',
-            Identifier(line=1, column=1, name="print"),
-            TokenType.LPAREN,
+            CallExpression(
+                line=1,
+                column=1,
+                callee=Identifier(line=1, column=1, name="print"),
+                arguments=(StringLiteral(line=1, column=7, value="x"),),
+            ),
         ),
         (
             "response.data",
-            Identifier(line=1, column=1, name="response"),
-            TokenType.DOT,
+            MemberExpression(
+                line=1,
+                column=1,
+                object=Identifier(line=1, column=1, name="response"),
+                member="data",
+            ),
         ),
     ],
 )
-def test_future_infix_and_postfix_syntax_remains_unconsumed(
-    source: str, expected: Expression, remaining_type: TokenType
+def test_postfix_syntax_uses_expression_entry_point(
+    source: str, expected: Expression
 ) -> None:
     parser = parser_for(source)
 
     assert parser.parse_expression() == expected
-    assert parser.current().type is remaining_type
+    assert parser.is_at_end() is True
 
 
 def test_grouped_range_returns_range_without_grouping_node() -> None:
