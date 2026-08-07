@@ -176,11 +176,13 @@ def test_repeated_punctuation_has_no_contextual_restrictions() -> None:
 
 def test_punctuation_and_numbers_preserve_exact_positions() -> None:
     assert Lexer("  [1, 2]").tokenize() == [
+        Token(TokenType.INDENT, None, 1, 1),
         Token(TokenType.LBRACKET, "[", 1, 3),
         Token(TokenType.NUMBER, 1, 1, 4),
         Token(TokenType.COMMA, ",", 1, 5),
         Token(TokenType.NUMBER, 2, 1, 7),
         Token(TokenType.RBRACKET, "]", 1, 8),
+        Token(TokenType.DEDENT, None, 1, 9),
         Token(TokenType.EOF, None, 1, 9),
     ]
 
@@ -189,6 +191,8 @@ def test_crlf_preserves_punctuation_position_on_next_line() -> None:
     assert Lexer(":\r\n  [").tokenize() == [
         Token(TokenType.COLON, ":", 1, 1),
         Token(TokenType.NEWLINE, "\n", 1, 2),
+        Token(TokenType.INDENT, None, 2, 1),
         Token(TokenType.LBRACKET, "[", 2, 3),
+        Token(TokenType.DEDENT, None, 2, 4),
         Token(TokenType.EOF, None, 2, 4),
     ]

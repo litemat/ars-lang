@@ -35,7 +35,9 @@ def test_identifiers_and_newline_preserve_positions() -> None:
     assert Lexer("server\n  timeout").tokenize() == [
         Token(TokenType.IDENT, "server", 1, 1),
         Token(TokenType.NEWLINE, "\n", 1, 7),
+        Token(TokenType.INDENT, None, 2, 1),
         Token(TokenType.IDENT, "timeout", 2, 3),
+        Token(TokenType.DEDENT, None, 2, 10),
         Token(TokenType.EOF, None, 2, 10),
     ]
 

@@ -190,11 +190,13 @@ def test_operators_inside_comment_are_ignored() -> None:
 
 def test_multi_character_operator_positions_point_to_first_character() -> None:
     assert Lexer("  != <= >= .. ??").tokenize() == [
+        Token(TokenType.INDENT, None, 1, 1),
         Token(TokenType.NE, "!=", 1, 3),
         Token(TokenType.LTE, "<=", 1, 6),
         Token(TokenType.GTE, ">=", 1, 9),
         Token(TokenType.RANGE, "..", 1, 12),
         Token(TokenType.NULL_COALESCE, "??", 1, 15),
+        Token(TokenType.DEDENT, None, 1, 17),
         Token(TokenType.EOF, None, 1, 17),
     ]
 

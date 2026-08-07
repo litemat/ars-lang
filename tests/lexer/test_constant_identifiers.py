@@ -13,7 +13,9 @@ def test_basic_constant_identifier() -> None:
 
 def test_constant_identifier_after_leading_whitespace() -> None:
     assert Lexer("   #timeout").tokenize() == [
+        Token(TokenType.INDENT, None, 1, 1),
         Token(TokenType.CONSTANT_IDENT, "timeout", 1, 4),
+        Token(TokenType.DEDENT, None, 1, 12),
         Token(TokenType.EOF, None, 1, 12),
     ]
 
@@ -42,7 +44,9 @@ def test_constant_identifiers_and_newline_preserve_positions() -> None:
     assert Lexer("#timeout\n  #servers").tokenize() == [
         Token(TokenType.CONSTANT_IDENT, "timeout", 1, 1),
         Token(TokenType.NEWLINE, "\n", 1, 9),
+        Token(TokenType.INDENT, None, 2, 1),
         Token(TokenType.CONSTANT_IDENT, "servers", 2, 3),
+        Token(TokenType.DEDENT, None, 2, 11),
         Token(TokenType.EOF, None, 2, 11),
     ]
 

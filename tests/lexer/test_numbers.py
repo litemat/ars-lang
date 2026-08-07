@@ -58,7 +58,9 @@ def test_numbers_and_newlines_preserve_positions() -> None:
 
 def test_number_after_leading_whitespace() -> None:
     assert Lexer("   443").tokenize() == [
+        Token(TokenType.INDENT, None, 1, 1),
         Token(TokenType.NUMBER, 443, 1, 4),
+        Token(TokenType.DEDENT, None, 1, 7),
         Token(TokenType.EOF, None, 1, 7),
     ]
 

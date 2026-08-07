@@ -27,7 +27,9 @@ def test_internal_whitespace_is_preserved() -> None:
 
 def test_double_quoted_string_after_leading_whitespace_preserves_position() -> None:
     assert Lexer('   "hello"').tokenize() == [
+        Token(TokenType.INDENT, None, 1, 1),
         Token(TokenType.STRING, "hello", 1, 4),
+        Token(TokenType.DEDENT, None, 1, 11),
         Token(TokenType.EOF, None, 1, 11),
     ]
 
@@ -110,7 +112,9 @@ def test_double_quoted_strings_across_crlf_emit_one_newline() -> None:
 def test_double_quoted_string_after_newline_preserves_position() -> None:
     assert Lexer('\n  "hello"').tokenize() == [
         Token(TokenType.NEWLINE, "\n", 1, 1),
+        Token(TokenType.INDENT, None, 2, 1),
         Token(TokenType.STRING, "hello", 2, 3),
+        Token(TokenType.DEDENT, None, 2, 10),
         Token(TokenType.EOF, None, 2, 10),
     ]
 

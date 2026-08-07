@@ -74,7 +74,9 @@ def test_newlines_and_leading_whitespace_preserve_positions() -> None:
     assert Lexer("500ms\n  92.5%").tokenize() == [
         Token(TokenType.DURATION, "500ms", 1, 1),
         Token(TokenType.NEWLINE, "\n", 1, 6),
+        Token(TokenType.INDENT, None, 2, 1),
         Token(TokenType.PERCENTAGE, "92.5%", 2, 3),
+        Token(TokenType.DEDENT, None, 2, 8),
         Token(TokenType.EOF, None, 2, 8),
     ]
 

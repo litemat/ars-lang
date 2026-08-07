@@ -53,7 +53,9 @@ def test_internal_whitespace_is_not_trimmed() -> None:
 
 def test_string_after_leading_whitespace_preserves_position() -> None:
     assert Lexer("   'hello'").tokenize() == [
+        Token(TokenType.INDENT, None, 1, 1),
         Token(TokenType.STRING, "hello", 1, 4),
+        Token(TokenType.DEDENT, None, 1, 11),
         Token(TokenType.EOF, None, 1, 11),
     ]
 

@@ -38,6 +38,8 @@ _SINGLE_CHARACTER_TOKEN_TYPES = {
     "{": TokenType.LBRACE,
     "}": TokenType.RBRACE,
 }
+_GROUP_OPENERS = "([{"
+_GROUP_CLOSERS = ")]}"
 
 
 class LexerError(Exception):
@@ -81,6 +83,27 @@ class InvalidEscapeSequenceError(LexerError):
         )
 
 
+class IndentationLexerError(LexerError):
+    """A significant line has invalid leading indentation."""
+
+    def __init__(
+        self,
+        message: str,
+        line: int,
+        column: int,
+        *,
+        actual_width: int | None = None,
+        expected_levels: tuple[int, ...] = (),
+        character: str | None = None,
+    ) -> None:
+        self.character = character
+        self.line = line
+        self.column = column
+        self.actual_width = actual_width
+        self.expected_levels = expected_levels
+        Exception.__init__(self, message)
+
+
 class Lexer:
     """Traverse ARS source and emit the token kinds implemented so far."""
 
@@ -89,6 +112,9 @@ class Lexer:
         self._index = 0
         self._line = 1
         self._column = 1
+        self._indent_stack = [0]
+        self._at_line_start = True
+        self._group_depth = 0
 
     def tokenize(self) -> list[Token]:
         """Tokenize operators, punctuation, literals, comments, and lines."""
@@ -96,6 +122,11 @@ class Lexer:
         tokens: list[Token] = []
 
         while not self._at_end():
+            if self._at_line_start:
+                tokens.extend(self._consume_indentation())
+                if self._at_end():
+                    break
+
             character = self._peek()
 
             if character in (" ", "\t"):
@@ -132,6 +163,11 @@ class Lexer:
             else:
                 raise LexerError(character, self._line, self._column)
 
+        while len(self._indent_stack) > 1:
+            self._indent_stack.pop()
+            tokens.append(
+                Token(TokenType.DEDENT, None, self._line, self._column)
+            )
         tokens.append(Token(TokenType.EOF, None, self._line, self._column))
         return tokens
 
@@ -163,14 +199,84 @@ class Lexer:
         if self._peek() == "\r":
             self._advance()
         self._advance()
+        self._at_line_start = True
 
         return Token(TokenType.NEWLINE, "\n", line, column)
+
+    def _consume_indentation(self) -> list[Token]:
+        self._at_line_start = False
+
+        if self._group_depth > 0:
+            return []
+
+        offset = 0
+        first_tab_offset: int | None = None
+        while self._peek(offset) in (" ", "\t"):
+            if self._peek(offset) == "\t" and first_tab_offset is None:
+                first_tab_offset = offset
+            offset += 1
+
+        next_character = self._peek(offset)
+        line_is_blank = next_character is None or next_character == "\n" or (
+            next_character == "\r" and self._peek(offset + 1) == "\n"
+        )
+        line_is_comment = (
+            next_character == "-" and self._peek(offset + 1) == "-"
+        )
+
+        if line_is_blank or line_is_comment:
+            for _ in range(offset):
+                self._advance()
+            return []
+
+        if first_tab_offset is not None:
+            tab_column = self._column + first_tab_offset
+            raise IndentationLexerError(
+                f"Tab is not allowed in indentation at line {self._line}, "
+                f"column {tab_column}",
+                self._line,
+                tab_column,
+                expected_levels=tuple(self._indent_stack),
+                character="\t",
+            )
+
+        indentation_width = offset
+        for _ in range(indentation_width):
+            self._advance()
+
+        current_width = self._indent_stack[-1]
+        if indentation_width > current_width:
+            self._indent_stack.append(indentation_width)
+            return [Token(TokenType.INDENT, None, self._line, 1)]
+        if indentation_width == current_width:
+            return []
+        if indentation_width not in self._indent_stack:
+            expected_levels = tuple(self._indent_stack)
+            raise IndentationLexerError(
+                f"Unmatched indentation width {indentation_width} at line "
+                f"{self._line}, column 1; expected one of {expected_levels}",
+                self._line,
+                1,
+                actual_width=indentation_width,
+                expected_levels=expected_levels,
+            )
+
+        dedents: list[Token] = []
+        while self._indent_stack[-1] > indentation_width:
+            self._indent_stack.pop()
+            dedents.append(Token(TokenType.DEDENT, None, self._line, 1))
+        return dedents
 
     def _consume_symbol(self, token_type: TokenType, lexeme: str) -> Token:
         line = self._line
         column = self._column
         for _ in lexeme:
             self._advance()
+
+        if lexeme in _GROUP_OPENERS:
+            self._group_depth += 1
+        elif lexeme in _GROUP_CLOSERS and self._group_depth > 0:
+            self._group_depth -= 1
 
         return Token(token_type, lexeme, line, column)
 
