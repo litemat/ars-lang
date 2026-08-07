@@ -1,28 +1,37 @@
-# TASK 015 — AST foundation
+# TASK 016 — Parser foundation and token cursor
 
 ## Goal
 
-Create the foundational Abstract Syntax Tree model for ARS 0.0.1.
+Create the foundational ARS parser infrastructure without implementing ARS grammar yet.
 
-This milestone introduces the basic AST type hierarchy and the first expression/literal nodes.
+This milestone implements ONLY:
 
-It does NOT implement parsing.
+- Parser object;
+- token-stream ownership;
+- current token access;
+- bounded lookahead;
+- token advancement;
+- token checks;
+- conditional token matching;
+- required-token expectation;
+- parser-level diagnostics;
+- EOF-safe cursor behavior.
 
-After this task the architecture becomes:
+Do NOT parse expressions, statements, programs, blocks, literals, identifiers, assignments, functions, conditions, loops, or any other ARS syntax yet.
+
+After this task:
 
 ```text
 ARS source
     ↓
 Lexer
     ↓
-Tokens
+list[Token]
     ↓
-[Parser not implemented yet]
+Parser cursor infrastructure
     ↓
-ARS AST model
+[grammar parsing comes later]
 ```
-
-The AST model must exist independently before parser implementation begins.
 
 ---
 
@@ -33,972 +42,843 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- AST / grammar / literals sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
-- `docs/grammar/GRAMMAR.md` if it already contains relevant current grammar decisions
+- parser/error sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- `docs/grammar/GRAMMAR.md` only where relevant to parser architecture
 - `ars/tokens.py`
-- existing `ars/ast.py`
-- lexer integration tests only where needed to understand currently available literal categories
+- `ars/ast.py`
+- existing `ars/parser.py`
+- focused lexer/AST tests only where needed
 
-Do NOT study or implement parser behavior beyond what is required to design these nodes.
-
-Current implementation target remains:
+Current target remains:
 
 ```text
 ARS 0.0.1
 ```
 
-Do not implement requirements from ARS 0.0.2 or ARS 0.0.3.
+Do not implement ARS 0.0.2 / 0.0.3 features.
 
 ---
 
-# Architectural principle
+# Architectural responsibility
 
-The AST belongs to ARS.
+The lexer owns:
 
-It must NOT be represented using Python's built-in:
+```text
+source → tokens
+```
+
+The parser will own:
+
+```text
+tokens → AST
+```
+
+This milestone implements only the reusable token navigation layer needed by that parser.
+
+Do not make Parser re-lex source text.
+
+Preferred construction:
 
 ```python
-ast.AST
+Parser(tokens)
 ```
 
-and it must NOT be a Python source AST.
-
-ARS source will eventually be interpreted directly from ARS nodes.
-
-Do not generate Python source.
-
-Do not call:
+where `tokens` is the sequence already produced by:
 
 ```python
-eval(...)
-exec(...)
-compile(...)
+Lexer(source).tokenize()
 ```
 
-Do not make AST nodes wrappers around Python AST nodes.
+Do not make the parser depend on Lexer internals.
 
 ---
 
-# AST must be independent from lexer internals
-
-`ars/ast.py` should not require `Lexer` or mutable lexer state.
-
-Avoid storing `Token` objects directly as the semantic representation of AST nodes.
-
-The future parser will translate:
-
-```text
-Token
-  ↓
-AST node
-```
-
-For example:
-
-```text
-IDENT token
-    ↓
-Identifier
-```
-
-and:
-
-```text
-NUMBER token
-    ↓
-NumberLiteral
-```
-
-The AST should store the information needed after parsing, not depend permanently on lexical tokens.
-
----
-
-# Required base hierarchy
-
-Create the following conceptual hierarchy:
-
-```text
-Node
-├── Statement
-└── Expression
-    ├── Identifier
-    └── Literal
-        ├── NumberLiteral
-        ├── StringLiteral
-        ├── BooleanLiteral
-        ├── NullLiteral
-        ├── DurationLiteral
-        └── PercentageLiteral
-```
-
-Also create:
-
-```text
-Program
-```
-
-as the root AST node containing top-level statements.
-
-No concrete statement node is required yet.
-
----
-
-# Node
-
-All AST nodes derive from:
-
-```text
-Node
-```
-
-A node must carry at least its starting source position:
-
-```text
-line
-column
-```
-
-Both use the same 1-based coordinate convention as lexer tokens.
-
-Conceptually:
-
-```python
-Node(
-    line=1,
-    column=1,
-)
-```
-
-Do not add end-position/source-span machinery yet.
-
-A future milestone may extend source spans if necessary.
-
----
-
-# Source position philosophy
-
-AST positions identify where the syntactic construct begins.
-
-Examples:
-
-```ars
-443
-```
-
-NumberLiteral begins at the `4`.
-
-```ars
-"hello"
-```
-
-StringLiteral begins at the opening quote.
-
-```ars
-server
-```
-
-Identifier begins at `s`.
-
-The future parser will obtain these positions from the corresponding starting token.
-
-No parser code is implemented now.
-
----
-
-# Statement
+# Parser
 
 Create:
 
-```text
-Statement
-```
-
-as a marker/base AST category deriving from Node.
-
-It represents constructs that can eventually appear in:
-
-```text
-Program.statements
-```
-
-Examples of future Statement subclasses will include things such as:
-
-```text
-assignment
-constant declaration
-function declaration
-return
-if
-for
-loop
-break
-continue
-except
-collect-related statements where grammar requires
-```
-
-Do NOT implement those subclasses now.
-
----
-
-# Expression
-
-Create:
-
-```text
-Expression
-```
-
-as a marker/base AST category deriving from Node.
-
-Future expressions will include:
-
-```text
-Identifier
-Literal
-BinaryExpression
-UnaryExpression
-CallExpression
-MemberExpression
-RangeExpression
-NullCoalesceExpression
-...
-```
-
-Only Identifier and basic literals are implemented in this milestone.
-
----
-
-# Program
-
-Create the AST root:
-
-```text
-Program
-```
-
-A Program contains an ordered collection of top-level statements.
-
-Preferred representation:
-
 ```python
-statements: tuple[Statement, ...]
-```
-
-rather than a mutable global/shared list.
-
-Example empty program:
-
-```python
-Program(
-    line=1,
-    column=1,
-    statements=(),
-)
-```
-
-Do NOT add parser state, token state, execution state, scope state, diagnostics, or runtime objects to Program.
-
-Program is an AST node only.
-
----
-
-# Why tuple for statement collections
-
-AST structure should be stable after construction.
-
-Use an immutable sequence such as:
-
-```text
-tuple
-```
-
-for Program statements.
-
-This avoids the interpreter/validator accidentally rewriting syntax structure in place.
-
-Do not add mutation APIs such as:
-
-```text
-program.add_statement(...)
-program.remove_statement(...)
-```
-
-The parser will eventually construct the complete tuple.
-
----
-
-# Identifier
-
-Create:
-
-```text
-Identifier
-```
-
-as an Expression.
-
-Required data:
-
-```text
-name: str
-line: int
-column: int
-```
-
-Example:
-
-```ars
-server
-```
-
-will eventually become conceptually:
-
-```python
-Identifier(
-    line=1,
-    column=1,
-    name="server",
-)
-```
-
-Identifier stores the exact ARS identifier spelling.
-
-Do not normalize case.
-
----
-
-# Constant identifiers
-
-Do NOT create an expression node corresponding directly to lexical:
-
-```text
-CONSTANT_IDENT
-```
-
-yet.
-
-Recall ARS syntax:
-
-```ars
-#timeout: 3s
-```
-
-declares a constant, while references use:
-
-```ars
-timeout
-```
-
-without `#`.
-
-Therefore the future AST should represent:
-
-```text
-#timeout: ...
-```
-
-through a constant-declaration statement node, not by treating `#timeout` as an ordinary expression.
-
-That declaration node belongs to a later milestone.
-
-Do NOT implement:
-
-```text
-ConstantDeclaration
-```
-
-yet.
-
----
-
-# Literal base
-
-Create:
-
-```text
-Literal
-```
-
-as a marker/base class deriving from Expression.
-
-It should not itself need to represent every literal through:
-
-```python
-Literal(value=...)
-```
-
-Instead, preserve distinct ARS literal categories through subclasses.
-
-This allows future validation/interpreter behavior to distinguish:
-
-```text
-NUMBER
-STRING
-BOOLEAN
-NULL
-DURATION
-PERCENTAGE
-```
-
-without inspecting arbitrary Python values.
-
----
-
-# NumberLiteral
-
-Create:
-
-```text
-NumberLiteral
-```
-
-deriving from Literal.
-
-Required value type:
-
-```python
-int | float
-```
-
-Examples:
-
-```ars
-10
-```
-
-conceptually:
-
-```python
-NumberLiteral(
-    line=1,
-    column=1,
-    value=10,
-)
-```
-
-and:
-
-```ars
-3.14
-```
-
-conceptually:
-
-```python
-NumberLiteral(
-    line=1,
-    column=1,
-    value=3.14,
-)
-```
-
-Do not create separate:
-
-```text
-IntegerLiteral
-FloatLiteral
-```
-
-nodes.
-
-The lexer already uses a single NUMBER token category.
-
-Preserve that design.
-
----
-
-# StringLiteral
-
-Create:
-
-```text
-StringLiteral
-```
-
-deriving from Literal.
-
-Value:
-
-```python
-str
-```
-
-The value represents the already-decoded lexical string value.
-
-Example source:
-
-```ars
-"hello\nworld"
-```
-
-will eventually produce a StringLiteral whose value contains an actual newline.
-
-Do not re-decode escapes in the AST.
-
-Escape decoding belongs to the lexer and is already implemented.
-
----
-
-# BooleanLiteral
-
-Create:
-
-```text
-BooleanLiteral
-```
-
-deriving from Literal.
-
-Value:
-
-```python
-bool
-```
-
-Examples:
-
-```ars
-true
-```
-
-→ value `True`
-
-```ars
-false
-```
-
-→ value `False`
-
-Do not create separate TrueLiteral / FalseLiteral node classes.
-
----
-
-# NullLiteral
-
-Create:
-
-```text
-NullLiteral
-```
-
-deriving from Literal.
-
-Its value is always:
-
-```python
-None
-```
-
-A reasonable representation is:
-
-```python
-NullLiteral(
-    line=1,
-    column=1,
-    value=None,
-)
-```
-
-or a node where `value` defaults to None.
-
-Do not introduce an ARS runtime Null object yet.
-
-Runtime values belong to the interpreter/runtime milestones.
-
----
-
-# DurationLiteral
-
-Create:
-
-```text
-DurationLiteral
-```
-
-deriving from Literal.
-
-For now preserve the value representation already produced by the lexer:
-
-```python
-str
-```
-
-Examples:
-
-```text
-"500ms"
-"3s"
-"5m"
-"24h"
-"0.5s"
-```
-
-Example:
-
-```python
-DurationLiteral(
-    line=1,
-    column=1,
-    value="3s",
-)
-```
-
-Do NOT convert to:
-
-```text
-timedelta
-milliseconds
-Duration runtime class
-```
-
-yet.
-
-Runtime conversion belongs to a later stage.
-
----
-
-# PercentageLiteral
-
-Create:
-
-```text
-PercentageLiteral
-```
-
-deriving from Literal.
-
-For now value remains the exact lexical representation:
-
-```python
-str
-```
-
-Examples:
-
-```text
-"80%"
-"92.5%"
-```
-
-Do not convert percentage AST values into:
-
-```text
-80
-92.5
-0.8
-0.925
-```
-
-yet.
-
-Semantic conversion belongs to runtime/validation.
-
----
-
-# AST immutability
-
-Prefer immutable AST nodes.
-
-The repository already uses immutable token objects.
-
-Use a consistent lightweight structure such as frozen dataclasses where practical.
-
-Conceptually:
-
-```python
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Node:
+class Parser:
     ...
 ```
 
-The exact dataclass options may be adapted if Python dataclass inheritance requires a cleaner arrangement.
+in:
 
-Important properties:
+```text
+ars/parser.py
+```
 
-- no accidental mutation;
-- concise value objects;
-- useful equality;
-- useful repr;
-- no custom mutation API.
+It owns:
 
-Do not build an elaborate AST framework.
+- the provided token sequence;
+- the current token index.
+
+A reasonable internal state is:
+
+```python
+self._tokens
+self._index
+```
+
+Names may differ.
+
+No global parser state.
+
+Each Parser instance must be isolated.
 
 ---
 
-# Keyword-only construction
+# Token sequence contract
 
-Keyword-only fields are acceptable and recommended if they make inherited AST construction unambiguous.
+The completed lexer guarantees:
+
+```text
+exactly one EOF
+EOF is the final token
+```
+
+The Parser may rely on this normal contract.
+
+However, parser cursor code must still be defensive enough that ordinary cursor operations do not produce raw:
+
+```text
+IndexError
+```
+
+when EOF is reached.
+
+Do not build an elaborate token-stream validation framework in this milestone.
+
+---
+
+# Initial cursor
+
+Immediately after:
+
+```python
+parser = Parser(tokens)
+```
+
+the current token must be:
+
+```text
+tokens[0]
+```
+
+The parser must not consume anything during construction.
+
+---
+
+# current()
+
+Provide a method conceptually equivalent to:
+
+```python
+current() -> Token
+```
+
+It returns the current token without consuming it.
+
+Example stream:
+
+```text
+IDENT
+COLON
+NUMBER
+EOF
+```
+
+at index 0:
+
+```text
+current() -> IDENT
+```
+
+Repeated calls must not move the cursor.
+
+---
+
+# peek()
+
+Provide bounded lookahead conceptually equivalent to:
+
+```python
+peek(offset: int = 1) -> Token
+```
+
+Examples at index 0:
+
+```text
+peek(0) -> current token
+peek(1) -> next token
+peek(2) -> token after next
+```
+
+Lookahead must not consume anything.
+
+If lookahead extends beyond the token stream, return the final EOF token rather than raising raw IndexError.
+
+Do not fabricate arbitrary synthetic non-EOF tokens.
+
+Negative lookbehind is NOT required.
+
+If negative offsets are unsupported, fail clearly rather than silently applying Python negative indexing.
+
+---
+
+# advance()
+
+Provide:
+
+```python
+advance() -> Token
+```
+
+Semantics:
+
+1. return the current token;
+2. advance the parser cursor to the next token when possible.
 
 Example:
 
-```python
-Identifier(
-    line=4,
-    column=8,
-    name="server",
-)
+```text
+IDENT COLON NUMBER EOF
+^
 ```
 
-is clearer than relying on positional ordering across several inherited dataclasses.
+calling:
 
-Do not over-engineer constructors manually unless necessary.
+```python
+advance()
+```
 
----
-
-# No semantic validation inside nodes
-
-AST constructors should not try to validate language semantics.
-
-Do NOT put behavior such as:
+returns IDENT and leaves:
 
 ```text
-Identifier name validation
-number range validation
-percentage <= 100 validation
-duration unit validation
-scope lookup
-constant checks
+IDENT COLON NUMBER EOF
+      ^
 ```
 
-inside AST node constructors.
+Calling advance when current token is EOF must remain safe.
 
-Lexer/parser/validator/runtime have separate responsibilities.
-
-The AST represents syntax structure.
-
----
-
-# No evaluation methods
-
-Do NOT add:
-
-```python
-node.evaluate()
-node.execute()
-node.interpret()
-```
-
-The future interpreter owns evaluation.
-
-AST nodes are data.
-
----
-
-# No visitor framework yet
-
-Do NOT implement:
+Preferred behavior:
 
 ```text
-Visitor
-NodeVisitor
-accept()
-visit_*
+advance() at EOF returns EOF
+cursor remains at EOF
 ```
 
-unless there is already an explicit current-project requirement.
+Do not increment indefinitely beyond EOF.
 
-We do not yet know whether validation/interpreter implementation benefits from a visitor abstraction.
-
-Avoid committing to one prematurely.
+This makes future parser loops safer.
 
 ---
 
-# No serialization framework
+# check()
 
-Do NOT implement:
+Provide token-type inspection conceptually equivalent to:
+
+```python
+check(token_type: TokenType) -> bool
+```
+
+It returns whether the current token has that type.
+
+Example:
 
 ```text
-to_json()
-from_json()
-serialize()
-deserialize()
+current = IDENT
 ```
 
-No AST persistence requirement exists yet.
+then:
 
-Dataclass repr/equality is enough.
+```python
+check(TokenType.IDENT) -> True
+check(TokenType.NUMBER) -> False
+```
+
+It must not consume the token.
 
 ---
 
-# No token references
+# Optional multi-type check
 
-Do NOT design nodes like:
-
-```python
-Identifier(token=some_token)
-```
-
-or:
+If clean and useful, `check` may support:
 
 ```python
-NumberLiteral(token=...)
+check(TokenType.IDENT, TokenType.NUMBER)
 ```
 
-as their primary representation.
+to mean:
 
-The AST should remain usable after lexical token objects are no longer relevant.
+```text
+current token is any of these types
+```
 
-Line/column and semantic node fields are enough for this milestone.
+However, do not complicate the API solely for hypothetical convenience.
+
+A single-type `check()` is sufficient for this milestone.
+
+Follow the simplest architecture that will support upcoming parser tasks.
 
 ---
 
-# No source text copies
+# match()
 
-Do NOT attach the complete ARS source string to every node.
+Provide conditional consumption conceptually equivalent to:
 
-That would duplicate memory and create unnecessary coupling.
+```python
+match(*types: TokenType) -> bool
+```
 
-Only starting:
+Behavior:
+
+- if current token matches one of the supplied types:
+  - consume it;
+  - return True;
+
+- otherwise:
+  - consume nothing;
+  - return False.
+
+Example:
+
+```text
+current = NEWLINE
+```
+
+then:
+
+```python
+match(TokenType.NEWLINE)
+```
+
+returns:
+
+```text
+True
+```
+
+and advances.
+
+Example:
+
+```text
+current = IDENT
+```
+
+then:
+
+```python
+match(TokenType.NEWLINE)
+```
+
+returns:
+
+```text
+False
+```
+
+and cursor remains unchanged.
+
+Supporting multiple types is useful here:
+
+```python
+match(TokenType.TRUE, TokenType.FALSE)
+```
+
+is appropriate.
+
+---
+
+# expect()
+
+Provide required-token consumption conceptually equivalent to:
+
+```python
+expect(
+    token_type: TokenType,
+    message: str | None = None,
+) -> Token
+```
+
+If current token has the expected type:
+
+- consume it;
+- return that token.
+
+If current token has another type:
+
+- raise ParserError;
+- do NOT return a token.
+
+Example:
+
+```text
+current = COLON
+```
+
+then:
+
+```python
+expect(TokenType.COLON)
+```
+
+returns COLON and advances.
+
+---
+
+# ParserError
+
+Create a parser-specific error type:
+
+```python
+class ParserError(Exception):
+    ...
+```
+
+It must be distinct from:
+
+```text
+LexerError
+```
+
+because lexical and grammatical failures belong to different stages.
+
+The parser must not throw LexerError for parser failures.
+
+---
+
+# ParserError information
+
+ParserError should preserve useful structured information.
+
+At minimum:
 
 ```text
 line
 column
 ```
 
-are required currently.
+from the token at which parsing failed.
+
+Prefer also retaining:
+
+```text
+actual token
+expected token type
+message
+```
+
+where cleanly appropriate.
+
+For example:
+
+```python
+error.token
+error.line
+error.column
+error.expected
+```
+
+Exact field names may follow project style.
+
+Do not build a large diagnostic framework yet.
 
 ---
 
-# No end spans yet
+# Default expect diagnostic
 
-Do NOT add:
+If:
 
-```text
-end_line
-end_column
-offset
-length
-span
+```python
+expect(TokenType.COLON)
 ```
 
-unless the current ARS 0.0.1 specification explicitly requires them now.
+is called while current token is:
 
-The existing lexer only guarantees line/column starts.
+```text
+NUMBER(10)
+```
 
-A future diagnostics milestone may add richer spans deliberately.
+a useful message is conceptually:
+
+```text
+Expected COLON, found NUMBER at line 1, column 7
+```
+
+Exact formatting may differ.
+
+The important requirements are:
+
+- expected type is understandable;
+- actual type is understandable;
+- source position is included;
+- no raw assertion/index exception leaks.
+
+---
+
+# Custom expect diagnostic
+
+Allow future grammar code to provide a more useful contextual message if the API remains simple.
+
+Example future usage:
+
+```python
+expect(
+    TokenType.COLON,
+    "Expected ':' after if condition",
+)
+```
+
+The resulting ParserError should still retain source position.
+
+Do not implement any such grammar call now.
+
+Only make the primitive possible.
+
+---
+
+# EOF behavior
+
+EOF handling is critical.
+
+For:
+
+```text
+IDENT EOF
+```
+
+after consuming IDENT:
+
+```python
+current()
+```
+
+must return EOF.
+
+Then:
+
+```python
+advance()
+advance()
+advance()
+```
+
+must remain safe and continue returning/staying at EOF.
+
+Do not let `_index` escape valid bounds.
+
+---
+
+# expect() at EOF
+
+If the parser expects anything except EOF while current is EOF:
+
+```python
+expect(TokenType.RPAREN)
+```
+
+it must raise ParserError positioned at EOF.
+
+This will later produce useful diagnostics for incomplete syntax.
+
+---
+
+# expect EOF
+
+This is valid:
+
+```python
+expect(TokenType.EOF)
+```
+
+while current is EOF.
+
+It should return EOF safely.
+
+Afterward the parser remains at EOF.
+
+---
+
+# lookahead at EOF
+
+If current is EOF:
+
+```python
+peek()
+peek(2)
+peek(100)
+```
+
+should safely yield the EOF token.
+
+This prevents grammar code from requiring repetitive boundary conditions.
+
+---
+
+# is_at_end()
+
+A helper such as:
+
+```python
+is_at_end() -> bool
+```
+
+is useful and recommended.
+
+It returns:
+
+```text
+current token type == EOF
+```
+
+It must not consume anything.
+
+Do not derive parser completion from raw index arithmetic when EOF already expresses this state.
+
+---
+
+# previous()
+
+A helper conceptually equivalent to:
+
+```python
+previous() -> Token
+```
+
+may be implemented ONLY if upcoming cursor logic genuinely needs it and it stays unambiguous.
+
+It is not mandatory in this milestone.
+
+Do not add cursor API surface merely because other language parsers often have it.
+
+---
+
+# No parse() semantics yet
+
+Do NOT implement meaningful:
+
+```python
+parse()
+```
+
+yet.
+
+If an existing skeleton already defines `parse()`, leave it unimplemented or minimal according to the current repository conventions.
+
+Do not make it return an empty Program regardless of tokens, because that would falsely imply successful grammar parsing.
+
+Prefer not to expose fake parsing behavior.
+
+---
+
+# No literal parsing yet
+
+Even though AST nodes already exist, do NOT implement:
+
+```text
+NUMBER -> NumberLiteral
+STRING -> StringLiteral
+IDENT -> Identifier
+```
+
+yet.
+
+That is the NEXT milestone.
+
+This task tests parser infrastructure independently.
+
+---
+
+# No NEWLINE skipping policy yet
+
+Do NOT globally decide:
+
+```text
+skip all NEWLINE automatically
+```
+
+inside the cursor.
+
+NEWLINE is meaningful syntax for the future statement parser.
+
+Cursor primitives must expose it normally.
+
+A future grammar layer will explicitly consume or skip NEWLINE where appropriate.
+
+---
+
+# No INDENT/DEDENT skipping
+
+Likewise:
+
+```text
+INDENT
+DEDENT
+```
+
+must remain ordinary visible parser tokens.
+
+Do not hide them in:
+
+```text
+advance
+current
+peek
+match
+expect
+```
+
+Block parsing will consume them explicitly later.
+
+---
+
+# No comment handling
+
+Comments already disappear in the lexer.
+
+Parser code must not reimplement comment behavior.
+
+---
+
+# No source-text parsing
+
+Parser must operate on tokens.
+
+Do NOT inspect original source characters to answer questions such as:
+
+```text
+was this token preceded by spaces?
+was this token written with single quotes?
+```
+
+That information is intentionally outside the current AST/parser contract unless stored in tokens.
+
+---
+
+# Input mutability
+
+Prefer storing the tokens in an immutable form internally, for example:
+
+```python
+tuple(tokens)
+```
+
+This prevents outside mutation from changing the parser stream midway through parsing.
+
+If the project's existing convention uses another safe representation, follow it.
+
+Do not mutate the caller's token list.
+
+---
+
+# Parser instance isolation
+
+Two parser instances created from different token streams must not influence each other.
+
+Avoid module-level cursor state.
+
+---
+
+# Determinism
+
+Given the same token stream and same sequence of cursor operations, behavior must be deterministic.
+
+No hidden global state.
+
+---
+
+# Empty ARS source
+
+The lexer represents an empty source as:
+
+```text
+EOF
+```
+
+Therefore Parser constructed from tokens for:
+
+```text
+""
+```
+
+starts immediately at EOF.
+
+All cursor operations must behave safely.
 
 ---
 
 # Recommended implementation shape
 
-`ars/ast.py` may conceptually contain:
+Conceptually:
 
 ```python
-@dataclass(...)
-class Node:
-    line: int
-    column: int
+class ParserError(Exception):
+    ...
 
 
-@dataclass(...)
-class Statement(Node):
-    pass
+class Parser:
+    def __init__(self, tokens):
+        ...
 
+    def current(self) -> Token:
+        ...
 
-@dataclass(...)
-class Expression(Node):
-    pass
+    def peek(self, offset: int = 1) -> Token:
+        ...
 
+    def advance(self) -> Token:
+        ...
 
-@dataclass(...)
-class Program(Node):
-    statements: tuple[Statement, ...]
+    def check(self, token_type: TokenType) -> bool:
+        ...
 
+    def match(self, *types: TokenType) -> bool:
+        ...
 
-@dataclass(...)
-class Identifier(Expression):
-    name: str
+    def expect(
+        self,
+        token_type: TokenType,
+        message: str | None = None,
+    ) -> Token:
+        ...
 
-
-@dataclass(...)
-class Literal(Expression):
-    pass
-
-
-@dataclass(...)
-class NumberLiteral(Literal):
-    value: int | float
-
-
-@dataclass(...)
-class StringLiteral(Literal):
-    value: str
-
-
-@dataclass(...)
-class BooleanLiteral(Literal):
-    value: bool
-
-
-@dataclass(...)
-class NullLiteral(Literal):
-    value: None = None
-
-
-@dataclass(...)
-class DurationLiteral(Literal):
-    value: str
-
-
-@dataclass(...)
-class PercentageLiteral(Literal):
-    value: str
+    def is_at_end(self) -> bool:
+        ...
 ```
 
-This is conceptual guidance, not code that must be copied verbatim.
+This is conceptual guidance.
 
-Keep the actual implementation idiomatic and compatible with the project.
+Keep implementation small and explicit.
+
+Do not introduce a parser framework.
 
 ---
 
-# Important dependency direction
+# No external parser libraries
 
-Preserve this dependency direction:
-
-```text
-tokens.py
-    ↓
-future parser
-    ↓
-ast.py
-```
-
-The AST does not need to know how the Lexer works.
-
-Avoid:
+Do NOT add dependencies such as:
 
 ```text
-ast.py -> lexer.py
+Lark
+PLY
+ANTLR
+pyparsing
+parsimonious
 ```
 
-There should be no circular dependency.
+ARS parser will be owned directly by the project.
 
----
-
-# Public API
-
-The node classes should be directly importable from:
-
-```python
-ars.ast
-```
-
-Example:
-
-```python
-from ars.ast import Identifier, NumberLiteral, Program
-```
-
-Do not introduce a complex AST package hierarchy yet.
-
-One focused:
+Later architecture remains:
 
 ```text
-ars/ast.py
+recursive descent statements
++
+Pratt expressions
 ```
 
-module is sufficient at the current project size.
+but neither is implemented yet.
 
 ---
 
@@ -1007,307 +887,320 @@ module is sufficient at the current project size.
 Add focused tests under:
 
 ```text
-tests/
+tests/parser/
 ```
 
 Prefer:
 
 ```text
-tests/ast/test_ast_foundation.py
+tests/parser/test_parser_cursor.py
 ```
 
-Create the directory if necessary.
+Create the directory if required.
 
-Do not put AST construction tests inside lexer tests.
+Tests should create small Token sequences directly where practical.
+
+They do not need to invoke Lexer for every cursor primitive.
+
+A small integration test with Lexer is also useful.
 
 ---
 
 # Required tests
 
-## Node position
+## Initial current token
 
-Construct an AST node and verify:
+Given:
+
+```text
+IDENT
+COLON
+NUMBER
+EOF
+```
+
+verify current is IDENT.
+
+---
+
+## current does not consume
+
+Call `current()` repeatedly.
+
+Cursor must remain unchanged.
+
+---
+
+## peek default
+
+At IDENT:
+
+```text
+peek() -> COLON
+```
+
+without consuming.
+
+---
+
+## peek arbitrary positive offset
+
+Verify:
+
+```text
+peek(2)
+```
+
+returns the expected token.
+
+---
+
+## peek(0)
+
+Should return the current token if this API is supported.
+
+---
+
+## peek beyond EOF
+
+Large positive lookahead must safely return EOF.
+
+No IndexError.
+
+---
+
+## negative peek
+
+If negative offset is not supported, verify it fails clearly.
+
+Do not allow accidental Python negative indexing.
+
+A `ValueError` or focused parser-related error is acceptable for misuse of the cursor API.
+
+This is programmer misuse, not an ARS syntax error, so do not necessarily produce ParserError.
+
+---
+
+## advance
+
+Verify advance:
+
+- returns old current token;
+- moves to next token.
+
+---
+
+## repeated advance
+
+Advance through the whole stream and verify sequence.
+
+---
+
+## advance at EOF
+
+Verify repeated calls remain safely at EOF.
+
+---
+
+## check true
+
+Verify correct token type returns True.
+
+---
+
+## check false
+
+Verify wrong token type returns False.
+
+No consumption.
+
+---
+
+## match success
+
+Verify successful match:
+
+- returns True;
+- consumes exactly one token.
+
+---
+
+## match failure
+
+Verify unsuccessful match:
+
+- returns False;
+- consumes nothing.
+
+---
+
+## match multiple token types
+
+Verify:
+
+```python
+match(TokenType.TRUE, TokenType.FALSE)
+```
+
+works if multiple types are supported.
+
+---
+
+## expect success
+
+Verify expect:
+
+- returns expected token;
+- advances exactly once.
+
+---
+
+## expect failure
+
+Verify wrong token raises ParserError.
+
+Check:
 
 ```text
 line
 column
+expected
+actual token information
 ```
 
-are preserved exactly.
+according to implementation.
 
 ---
 
-## Identifier
+## custom expect message
 
-Construct:
+Verify a supplied custom message is retained in the resulting diagnostic while source position remains available.
 
-```python
-Identifier(
-    line=2,
-    column=5,
-    name="server",
-)
-```
+---
 
-Verify:
+## expect at EOF
+
+Expecting a non-EOF token at EOF must raise ParserError at EOF position.
+
+---
+
+## expect EOF
+
+Expecting EOF at EOF succeeds safely.
+
+---
+
+## is_at_end false
+
+Before EOF:
 
 ```text
-name == "server"
-line == 2
-column == 5
-```
-
-Verify it is an:
-
-```text
-Expression
-Node
-```
-
----
-
-## Identifier case preservation
-
-Verify:
-
-```text
-server
-Server
-SERVER
-```
-
-remain distinct values when constructed.
-
-AST must not normalize names.
-
----
-
-## NumberLiteral integer
-
-Construct a NumberLiteral with:
-
-```python
-10
-```
-
-Verify the value remains integer 10.
-
----
-
-## NumberLiteral float
-
-Construct with:
-
-```python
-3.14
-```
-
-Verify the value remains a float.
-
----
-
-## StringLiteral
-
-Construct a decoded value such as:
-
-```python
-"hello\nworld"
-```
-
-Verify the actual newline is preserved.
-
-The AST must not re-escape or re-decode it.
-
----
-
-## BooleanLiteral
-
-Verify both:
-
-```python
-True
 False
 ```
 
-can be represented.
-
 ---
 
-## NullLiteral
+## is_at_end true
 
-Verify its value is:
-
-```python
-None
-```
-
----
-
-## DurationLiteral
-
-Construct:
-
-```python
-DurationLiteral(
-    line=1,
-    column=1,
-    value="3s",
-)
-```
-
-Verify exact value preservation.
-
----
-
-## PercentageLiteral
-
-Construct:
-
-```python
-PercentageLiteral(
-    line=1,
-    column=1,
-    value="92.5%",
-)
-```
-
-Verify exact value preservation.
-
----
-
-## Literal hierarchy
-
-Verify all literal node classes are instances/subclasses of:
+At EOF:
 
 ```text
-Literal
-Expression
-Node
+True
 ```
 
-as appropriate.
+---
+
+## NEWLINE is visible
+
+Stream containing:
+
+```text
+IDENT NEWLINE IDENT EOF
+```
+
+must expose NEWLINE normally.
+
+No automatic skipping.
 
 ---
 
-## Statement hierarchy
+## INDENT/DEDENT are visible
 
-No concrete production Statement subclass is required yet.
-
-It is sufficient to verify the class hierarchy itself.
-
-If a concrete instance is needed for a Program test, define a tiny test-only Statement subclass.
-
-Do NOT add a meaningless production AST node just to satisfy tests.
+Verify cursor methods do not hide these structural tokens.
 
 ---
 
-## Empty Program
+## empty source integration
 
-Construct:
+Use:
 
 ```python
-Program(
-    line=1,
-    column=1,
-    statements=(),
-)
+Lexer("").tokenize()
 ```
 
-Verify:
+to construct Parser.
+
+Verify it begins and remains at EOF safely.
+
+---
+
+## Lexer integration
+
+Use a tiny existing valid ARS source such as:
+
+```ars
+value: 10
+```
+
+Then:
 
 ```text
-statements == ()
+Lexer
+  ↓
+tokens
+  ↓
+Parser
 ```
 
----
-
-## Program preserves statement order
-
-If using test-only Statement objects:
+Verify cursor sees:
 
 ```text
-first
-second
-third
+IDENT
+COLON
+NUMBER
+EOF
 ```
 
-verify Program preserves their tuple order exactly.
+without implementing grammar parsing.
 
 ---
 
-## Program collection is tuple
+## Parser isolation
 
-Verify Program uses an immutable tuple-like statement collection according to the chosen implementation.
+Create two Parser instances with different streams.
 
-Do not silently convert it into a global/shared mutable list.
-
----
-
-## Equality
-
-If dataclasses are used, verify structurally equivalent nodes compare equal.
-
-Example:
-
-```python
-Identifier(line=1, column=1, name="x")
-```
-
-equals another node with identical fields.
-
-This is useful for future parser tests.
+Advancing one must not affect the other.
 
 ---
 
-## Inequality
+## Caller token mutation isolation
 
-Nodes with different names/values/positions should compare unequal where dataclass semantics naturally imply this.
+If parser copies/converts the provided sequence internally, verify mutating the original list after construction does not change Parser behavior.
 
 ---
 
-## Immutability
+# Existing regressions
 
-If frozen dataclasses are used, verify modifying:
+Run the full test suite.
+
+The following completed layers must remain green:
 
 ```text
-name
-value
-line
-column
-statements
+SOURCE → LEXER → TOKENS ✅
+AST DATA MODEL ✅
 ```
 
-fails rather than mutating the tree.
-
-Use normal dataclass behavior.
-
-Do not implement a custom mutation-protection system.
-
----
-
-## repr usefulness
-
-A strict formatting contract is NOT required.
-
-But verify normal representation contains enough information for debugging if appropriate.
-
-Do not build a custom AST printer.
-
----
-
-# Lexer regression
-
-Run the entire existing test suite.
-
-AST additions must not change lexer behavior.
-
-The existing completed:
-
-```text
-SOURCE → LEXER → TOKENS
-```
-
-layer must remain green.
+Parser infrastructure must not modify lexer or AST semantics.
 
 ---
 
@@ -1315,56 +1208,37 @@ layer must remain green.
 
 Do NOT implement:
 
-- Parser;
-- token cursor;
-- parser errors;
-- statement parsing;
-- expression parsing;
-- Pratt parsing;
+- `parse() -> Program`;
+- literal expressions;
+- Identifier expression parsing;
+- expression parser;
+- Pratt parser;
+- prefix parsing;
+- infix parsing;
 - precedence;
-- Assignment;
-- ConstantDeclaration;
-- ExpressionStatement;
-- FunctionDeclaration;
-- ReturnStatement;
-- IfStatement;
-- ForStatement;
-- LoopStatement;
-- BreakStatement;
-- ContinueStatement;
-- Collect;
-- Except;
-- When guards;
-- BinaryExpression;
-- UnaryExpression;
-- CallExpression;
-- MemberExpression;
-- RangeExpression;
-- NullCoalesceExpression;
+- assignment parsing;
+- constant declarations;
+- functions;
+- calls;
+- member access;
 - lists;
-- dictionaries;
-- scopes;
+- blocks;
+- `if`;
+- `return`;
+- loops;
+- `collect`;
+- `except`;
+- `when`;
+- parser recovery;
+- multi-error diagnostics;
 - validator;
 - interpreter;
-- runtime values;
+- runtime;
 - WARN;
 - networking;
-- concurrency;
-- f-strings.
+- concurrency.
 
 Do not implement the next milestone.
-
----
-
-# Avoid speculative AST nodes
-
-Do not add every node mentioned in the ARS specification in one pass.
-
-The AST will grow incrementally alongside parser milestones.
-
-This task exists specifically to prevent a large speculative AST implementation.
-
-Implement only the nodes explicitly required here.
 
 ---
 
@@ -1372,27 +1246,23 @@ Implement only the nodes explicitly required here.
 
 The task is complete when:
 
-1. Node exists.
-2. Statement exists.
-3. Expression exists.
-4. Program exists.
-5. Identifier exists.
-6. Literal base exists.
-7. NumberLiteral exists.
-8. StringLiteral exists.
-9. BooleanLiteral exists.
-10. NullLiteral exists.
-11. DurationLiteral exists.
-12. PercentageLiteral exists.
-13. all nodes preserve starting line/column.
-14. names and literal values are preserved correctly.
-15. AST is independent from lexer state.
-16. AST does not wrap Python AST nodes.
-17. AST contains no execution behavior.
-18. Program statement ordering is deterministic.
-19. focused AST tests pass.
-20. complete existing test suite passes.
-21. parser functionality was NOT implemented.
+1. Parser exists.
+2. Parser owns an isolated token stream.
+3. current() works.
+4. peek() works and is EOF-safe.
+5. advance() works and is EOF-safe.
+6. check() works without consuming.
+7. match() conditionally consumes.
+8. expect() consumes required tokens.
+9. ParserError exists separately from lexer errors.
+10. ParserError retains useful source position.
+11. EOF behavior is deterministic.
+12. NEWLINE/INDENT/DEDENT remain visible.
+13. empty source is safe.
+14. Parser instances are isolated.
+15. no ARS grammar parsing was implemented.
+16. parser tests pass.
+17. full existing suite passes.
 
 ---
 
@@ -1402,7 +1272,7 @@ Report:
 
 ## Implemented
 
-Exact AST types added.
+Exact parser infrastructure implemented.
 
 ## Files changed
 
@@ -1412,30 +1282,29 @@ Exact files changed.
 
 Exact command and result.
 
-## Architecture
+## Cursor semantics
 
-Confirm that AST nodes are independent data structures and do not depend on parser/interpreter/runtime state.
+Briefly confirm EOF/current/peek/advance/match/expect behavior.
 
 ## Decisions
 
-Only decisions explicitly authorized by this task.
+Only decisions authorized by this task.
 
 ## Ambiguities
 
-Any ARS 0.0.1 AST ambiguity discovered.
+Any parser infrastructure ambiguity found.
 
-## Current pipeline status
-
-Report:
+## Current pipeline
 
 ```text
 SOURCE → LEXER → TOKENS ✅
-AST DATA MODEL (foundation) ✅
-PARSER ❌ not implemented yet
+AST FOUNDATION ✅
+PARSER CURSOR ✅
+GRAMMAR PARSING ❌
 ```
 
 ## Next milestone
 
-`Parser foundation and token cursor`
+`Parser: primary literals and identifiers`
 
 Do not implement it.
