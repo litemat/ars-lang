@@ -1,6 +1,6 @@
 import pytest
 
-from ars.lexer import Lexer, LexerError
+from ars.lexer import Lexer
 from ars.tokens import Token, TokenType
 
 
@@ -119,8 +119,7 @@ def test_leading_zeroes_are_accepted_without_extra_semantics() -> None:
             "1..1000",
             [
                 Token(TokenType.NUMBER, 1, 1, 1),
-                Token(TokenType.DOT, ".", 1, 2),
-                Token(TokenType.DOT, ".", 1, 3),
+                Token(TokenType.RANGE, "..", 1, 2),
                 Token(TokenType.NUMBER, 1000, 1, 4),
                 Token(TokenType.EOF, None, 1, 8),
             ],
@@ -142,13 +141,12 @@ def test_dot_adjacent_to_digits_does_not_change_numeric_rules(
     assert Lexer(source).tokenize() == expected
 
 
-def test_minus_is_not_part_of_number() -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer("-10").tokenize()
-
-    assert error.value.character == "-"
-    assert error.value.line == 1
-    assert error.value.column == 1
+def test_minus_remains_separate_from_number() -> None:
+    assert Lexer("-10").tokenize() == [
+        Token(TokenType.MINUS, "-", 1, 1),
+        Token(TokenType.NUMBER, 10, 1, 2),
+        Token(TokenType.EOF, None, 1, 4),
+    ]
 
 
 def test_digits_inside_identifier_remain_identifier_content() -> None:

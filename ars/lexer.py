@@ -12,7 +12,22 @@ _STRING_ESCAPES = {
     "r": "\r",
     "t": "\t",
 }
-_PUNCTUATION_TYPES = {
+_MULTI_CHARACTER_TOKEN_TYPES = {
+    "!=": TokenType.NE,
+    "<=": TokenType.LTE,
+    ">=": TokenType.GTE,
+    "..": TokenType.RANGE,
+    "??": TokenType.NULL_COALESCE,
+}
+_SINGLE_CHARACTER_TOKEN_TYPES = {
+    "+": TokenType.PLUS,
+    "-": TokenType.MINUS,
+    "*": TokenType.STAR,
+    "/": TokenType.SLASH,
+    "%": TokenType.MOD,
+    "=": TokenType.EQ,
+    "<": TokenType.LT,
+    ">": TokenType.GT,
     ":": TokenType.COLON,
     ",": TokenType.COMMA,
     ".": TokenType.DOT,
@@ -76,7 +91,7 @@ class Lexer:
         self._column = 1
 
     def tokenize(self) -> list[Token]:
-        """Tokenize punctuation, literals, identifiers, comments, and lines."""
+        """Tokenize operators, punctuation, literals, comments, and lines."""
 
         tokens: list[Token] = []
 
@@ -99,9 +114,20 @@ class Lexer:
                 tokens.append(self._consume_identifier())
             elif self._is_decimal_digit(character):
                 tokens.append(self._consume_number())
-            elif character in _PUNCTUATION_TYPES:
+            elif (
+                two_characters := self._source[self._index : self._index + 2]
+            ) in _MULTI_CHARACTER_TOKEN_TYPES:
                 tokens.append(
-                    self._consume_punctuation(_PUNCTUATION_TYPES[character])
+                    self._consume_symbol(
+                        _MULTI_CHARACTER_TOKEN_TYPES[two_characters],
+                        two_characters,
+                    )
+                )
+            elif character in _SINGLE_CHARACTER_TOKEN_TYPES:
+                tokens.append(
+                    self._consume_symbol(
+                        _SINGLE_CHARACTER_TOKEN_TYPES[character], character
+                    )
                 )
             else:
                 raise LexerError(character, self._line, self._column)
@@ -140,12 +166,13 @@ class Lexer:
 
         return Token(TokenType.NEWLINE, "\n", line, column)
 
-    def _consume_punctuation(self, token_type: TokenType) -> Token:
+    def _consume_symbol(self, token_type: TokenType, lexeme: str) -> Token:
         line = self._line
         column = self._column
-        value = self._advance()
+        for _ in lexeme:
+            self._advance()
 
-        return Token(token_type, value, line, column)
+        return Token(token_type, lexeme, line, column)
 
     def _consume_comment(self) -> None:
         self._advance()

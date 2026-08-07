@@ -94,18 +94,16 @@ def test_decimal_point_remains_part_of_number() -> None:
     assert type(tokens[0].value) is float
 
 
-def test_future_range_is_temporarily_two_dot_tokens() -> None:
+def test_range_uses_longest_match_before_dot() -> None:
     tokens = Lexer("1..1000").tokenize()
 
     assert tokens == [
         Token(TokenType.NUMBER, 1, 1, 1),
-        Token(TokenType.DOT, ".", 1, 2),
-        Token(TokenType.DOT, ".", 1, 3),
+        Token(TokenType.RANGE, "..", 1, 2),
         Token(TokenType.NUMBER, 1000, 1, 4),
         Token(TokenType.EOF, None, 1, 8),
     ]
     assert type(tokens[0].value) is int
-    assert all(token.type is not TokenType.RANGE for token in tokens)
 
 
 @pytest.mark.parametrize(

@@ -1,55 +1,76 @@
-# TASK 011 — Lexer: punctuation and delimiters
+# TASK 012 — Lexer: operators and longest-match tokenization
 
 ## Goal
 
-Implement basic ARS punctuation and delimiter tokenization.
+Implement the initial ARS 0.0.1 operator set and formalize longest-match tokenization where operator prefixes overlap.
 
-This milestone adds lexical support for:
+Implement lexical support for:
 
 ```text
-:
-,
-.
-(
-)
-[
-]
-{
-}
++
+-
+*
+/
+%
+
+=
+!=
+<
+<=
+>
+>=
+
+..
+??
 ```
 
 using the existing token types:
 
 ```text
-COLON
-COMMA
-DOT
+PLUS
+MINUS
+STAR
+SLASH
+MOD
 
-LPAREN
-RPAREN
+EQ
+NE
+LT
+LTE
+GT
+GTE
 
-LBRACKET
-RBRACKET
-
-LBRACE
-RBRACE
+RANGE
+NULL_COALESCE
 ```
 
-Do not implement arithmetic operators, comparison operators, RANGE `..`, NULL_COALESCE `??`, INDENT/DEDENT, parser semantics, AST, or runtime behavior.
+This task is lexical only.
+
+Do NOT implement:
+
+- operator precedence;
+- unary semantics;
+- arithmetic evaluation;
+- comparison evaluation;
+- ranges as runtime values;
+- null-coalescing semantics;
+- parser expressions;
+- AST;
+- interpreter behavior.
 
 ---
 
 # Required reading
 
-Before editing code, read:
+Before modifying code, read:
 
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant lexer/punctuation sections of `docs/specs/ARS_0.0.1.md`
+- operator/expression/lexer sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
 - `ars/tokens.py`
 - `ars/lexer.py`
-- all existing lexer tests
+- all current lexer tests
 
 Current implementation target remains:
 
@@ -57,7 +78,7 @@ Current implementation target remains:
 ARS 0.0.1
 ```
 
-Do not implement features from later language versions.
+Do not import later-version syntax unless explicitly present in the current specification.
 
 ---
 
@@ -66,8 +87,8 @@ Do not implement features from later language versions.
 The lexer currently supports:
 
 - source traversal;
-- source positions;
-- whitespace;
+- 1-based source positions;
+- horizontal whitespace;
 - LF / CRLF;
 - NEWLINE;
 - EOF;
@@ -75,328 +96,505 @@ The lexer currently supports:
 - identifiers;
 - keywords;
 - true / false / null;
-- constant identifiers;
+- `#constant` identifiers;
 - integer numbers;
 - decimal numbers;
 - durations;
 - percentages;
 - single-quoted strings;
 - double-quoted strings;
-- string escape sequences.
+- string escapes;
+- punctuation and delimiters:
+  - `:`
+  - `,`
+  - `.`
+  - `(`
+  - `)`
+  - `[`
+  - `]`
+  - `{`
+  - `}`
 
 Preserve all existing behavior.
 
 ---
 
-# Required punctuation
+# Fundamental ARS distinction
 
-Implement the following one-character tokens.
-
-## Colon
-
-Source:
+ARS intentionally uses:
 
 ```ars
+value: 10
+```
+
+for assignment/declaration syntax.
+
+ARS uses:
+
+```ars
+value = 10
+```
+
+for equality comparison.
+
+Therefore:
+
+```text
 :
 ```
 
-→
+remains:
 
 ```text
-COLON(":")
+COLON
 ```
+
+while:
+
+```text
+=
+```
+
+must emit:
+
+```text
+EQ
+```
+
+Do NOT introduce Python-style:
+
+```text
+==
+```
+
+for equality.
+
+Do NOT change the existing meaning of `:`.
+
+The lexer itself still does not implement assignment or comparison semantics.
 
 ---
 
-## Comma
+# Arithmetic operators
 
-Source:
-
-```ars
-,
-```
-
-→
+Implement:
 
 ```text
-COMMA(",")
++
+-
+*
+/
+%
 ```
 
----
-
-## Dot
-
-Source:
-
-```ars
-.
-```
-
-→
+as:
 
 ```text
-DOT(".")
+PLUS
+MINUS
+STAR
+SLASH
+MOD
 ```
 
-IMPORTANT:
-
-Do not confuse standalone DOT with:
-
-```text
-decimal point
-future RANGE ..
-```
-
-Existing numeric rules must remain intact.
-
----
-
-## Parentheses
-
-```ars
-(
-)
-```
-
-→
-
-```text
-LPAREN("(")
-RPAREN(")")
-```
-
----
-
-## Brackets
-
-```ars
-[
-]
-```
-
-→
-
-```text
-LBRACKET("[")
-RBRACKET("]")
-```
-
----
-
-## Braces
-
-```ars
-{
-}
-```
-
-→
-
-```text
-LBRACE("{")
-RBRACE("}")
-```
-
----
-
-# Token values
-
-For punctuation tokens, preserve the source character as the token value.
+Token values preserve their source spelling.
 
 Examples:
 
 ```python
-Token(TokenType.COLON, ":", ...)
-Token(TokenType.COMMA, ",", ...)
-Token(TokenType.DOT, ".", ...)
-```
-
-and similarly for delimiters.
-
-Do not use `None` for punctuation values unless the existing specification explicitly requires that representation.
-
----
-
-# Position tracking
-
-Token position points to the punctuation character itself.
-
-Example:
-
-```text
-"   :"
-```
-
-must emit:
-
-```text
-COLON
-```
-
-at:
-
-```text
-line 1
-column 4
-```
-
-Example:
-
-```text
-"\n  ["
-```
-
-must emit:
-
-```text
-NEWLINE
-LBRACKET
-EOF
-```
-
-with LBRACKET at:
-
-```text
-line 2
-column 3
+Token(TokenType.PLUS, "+", ...)
+Token(TokenType.MINUS, "-", ...)
+Token(TokenType.STAR, "*", ...)
+Token(TokenType.SLASH, "/", ...)
+Token(TokenType.MOD, "%", ...)
 ```
 
 ---
 
-# Colon interaction
+# PLUS
 
-This milestone does not implement assignment semantics.
+Source:
 
-Example:
+```text
++
+```
+
+→
+
+```text
+PLUS("+")
+```
+
+No unary-plus semantics are implemented.
+
+---
+
+# MINUS
+
+Source:
+
+```text
+-
+```
+
+→
+
+```text
+MINUS("-")
+```
+
+However, existing ARS comments start with:
+
+```text
+--
+```
+
+Therefore comment recognition has priority over MINUS tokenization.
+
+This is critical.
+
+Source:
 
 ```ars
-host: 'node1'
+-- comment
 ```
 
-should now lex completely as:
+must remain a comment.
+
+It must NOT become:
 
 ```text
-IDENT("host")
-COLON(":")
-STRING("node1")
-EOF
+MINUS
+MINUS
+IDENT
 ```
 
-The lexer must not know that `:` later means assignment/declaration syntax.
+Source:
 
-That belongs to the parser.
+```text
+- -
+```
+
+with separating whitespace must produce two MINUS tokens.
 
 ---
 
-# Constant declaration interaction
+# STAR
 
-Example:
-
-```ars
-#timeout: 3
-```
-
-should lex as:
+Source:
 
 ```text
-CONSTANT_IDENT("timeout")
-COLON(":")
-NUMBER(3)
-EOF
+*
 ```
 
-Do not implement immutability or declaration semantics.
+→
+
+```text
+STAR("*")
+```
+
+Do not implement exponentiation syntax such as:
+
+```text
+**
+```
+
+unless the current ARS 0.0.1 specification explicitly requires it.
+
+If not specified, `**` may naturally become:
+
+```text
+STAR
+STAR
+```
+
+Do not invent exponentiation.
 
 ---
 
-# Function-call-shaped input
+# SLASH
 
-Example:
-
-```ars
-print('hello')
-```
-
-should lex as:
+Source:
 
 ```text
-IDENT("print")
-LPAREN("(")
-STRING("hello")
-RPAREN(")")
-EOF
+/
 ```
 
-No call AST or function semantics are implemented in this task.
+→
+
+```text
+SLASH("/")
+```
+
+ARS comments remain `--`.
+
+Do NOT introduce:
+
+```text
+//
+/*
+*/
+```
+
+comment syntax unless explicitly required by the current specification.
+
+Paths inside strings remain unaffected:
+
+```ars
+'/var/log/nginx/access.log'
+```
+
+is still one STRING token.
 
 ---
 
-# List-shaped input
+# MOD
 
-Example:
-
-```ars
-ports: [22, 80, 443]
-```
-
-should lex as:
+Source:
 
 ```text
-IDENT("ports")
-COLON
-LBRACKET
-NUMBER(22)
-COMMA
+%
+```
+
+→
+
+```text
+MOD("%")
+```
+
+However, percentage literals already exist.
+
+Therefore:
+
+```ars
+80%
+```
+
+must remain exactly:
+
+```text
+PERCENTAGE("80%")
+```
+
+NOT:
+
+```text
 NUMBER(80)
-COMMA
-NUMBER(443)
-RBRACKET
+MOD("%")
+```
+
+But:
+
+```ars
+80 % 3
+```
+
+must produce:
+
+```text
+NUMBER(80)
+MOD("%")
+NUMBER(3)
+```
+
+This distinction depends on existing numeric literal scanning.
+
+Do not break percentage literals.
+
+---
+
+# Equality comparison
+
+Source:
+
+```text
+=
+```
+
+→
+
+```text
+EQ("=")
+```
+
+Examples:
+
+```ars
+status = 200
+```
+
+must tokenize as:
+
+```text
+IDENT("status")
+EQ("=")
+NUMBER(200)
 EOF
 ```
 
-Do not construct list values.
+Do NOT require `==`.
 
 ---
 
-# Dictionary-shaped input
+# Not-equal
+
+Source:
+
+```text
+!=
+```
+
+→
+
+```text
+NE("!=")
+```
+
+This is one token.
+
+Do NOT tokenize as two unrelated characters.
+
+Standalone:
+
+```text
+!
+```
+
+is NOT part of the current required operator set.
+
+Therefore a bare `!` should remain unsupported and raise the current lexer-level error.
+
+Do not introduce a NOT_SYMBOL token.
+
+ARS logical negation is currently represented by keyword:
+
+```ars
+not
+```
+
+---
+
+# Less-than
+
+Source:
+
+```text
+<
+```
+
+→
+
+```text
+LT("<")
+```
+
+---
+
+# Less-than-or-equal
+
+Source:
+
+```text
+<=
+```
+
+→
+
+```text
+LTE("<=")
+```
+
+This must be ONE token.
+
+Longest-match requires testing `<=` before `<`.
+
+---
+
+# Greater-than
+
+Source:
+
+```text
+>
+```
+
+→
+
+```text
+GT(">")
+```
+
+---
+
+# Greater-than-or-equal
+
+Source:
+
+```text
+>=
+```
+
+→
+
+```text
+GTE(">=")
+```
+
+This must be ONE token.
+
+Longest-match requires testing `>=` before `>`.
+
+---
+
+# Range operator
+
+ARS ranges use:
+
+```text
+..
+```
 
 Example:
 
 ```ars
-config: {
-    ...
-}
+1..1000
 ```
 
-Punctuation should tokenize correctly.
+must now tokenize as:
 
-However:
-
-INDENT and DEDENT are NOT implemented yet.
-
-Therefore tests should avoid requiring successful tokenization of indentation-dependent multiline structures if leading indentation would introduce behavior outside this milestone.
-
-A one-line example is appropriate:
-
-```ars
-config: {'host', 'api'}
+```text
+NUMBER(1)
+RANGE("..")
+NUMBER(1000)
+EOF
 ```
 
-if it only exercises current tokens.
+This replaces the temporary previous behavior:
 
-Do not implement dictionary semantics.
+```text
+NUMBER
+DOT
+DOT
+NUMBER
+```
+
+The existing numeric scanner must still stop before `..`.
+
+Do not implement range semantics yet.
 
 ---
 
-# Dot interaction with identifiers
+# RANGE versus DOT
 
-Example:
+This distinction is critical.
+
+Source:
 
 ```ars
 response.data
 ```
 
-must tokenize as:
+must produce:
 
 ```text
 IDENT("response")
@@ -405,284 +603,696 @@ IDENT("data")
 EOF
 ```
 
-Do not implement member access semantics.
-
-The parser will later interpret DOT.
-
----
-
-# Dot interaction with numbers
-
-Existing decimal behavior must remain unchanged.
-
-Source:
-
-```ars
-3.14
-```
-
-must still produce exactly:
-
-```text
-NUMBER(3.14)
-EOF
-```
-
-NOT:
-
-```text
-NUMBER(3)
-DOT
-NUMBER(14)
-```
-
----
-
-# Standalone dot
-
-Source:
-
-```text
-"."
-```
-
-must now produce:
-
-```text
-DOT(".")
-EOF
-```
-
-Previously this may have raised LexerError.
-
-That behavior is intentionally replaced by this milestone.
-
----
-
-# Future RANGE interaction — CRITICAL
-
-ARS later supports:
+But:
 
 ```ars
 1..1000
 ```
 
-This milestone adds DOT but does NOT add RANGE.
-
-Therefore:
-
-```ars
-1..1000
-```
-
-may currently tokenize as:
+must produce:
 
 ```text
 NUMBER(1)
-DOT(".")
-DOT(".")
+RANGE("..")
 NUMBER(1000)
 EOF
 ```
 
-because RANGE does not exist yet at the scanner level.
+Therefore:
 
-This temporary behavior is acceptable for TASK 011.
+```text
+..
+```
 
-IMPORTANT:
+must be recognized before standalone:
 
-Do not modify numeric scanning so that `1..1000` becomes `NUMBER(1.0)`.
-
-The number scanner must still stop before `..`.
-
-RANGE longest-match behavior will replace `DOT DOT` in a later operator milestone.
+```text
+.
+```
 
 ---
 
-# Dot inside strings
+# Range syntax with `by`
 
-Existing string behavior remains.
+`by` is already an ARS keyword.
 
-Source:
+Therefore:
 
 ```ars
-'api.example.com'
+2..1000 by 2
+```
+
+must now tokenize fully as:
+
+```text
+NUMBER(2)
+RANGE("..")
+NUMBER(1000)
+BY("by")
+NUMBER(2)
+EOF
+```
+
+Do NOT implement range stepping semantics.
+
+This task only makes the token stream possible.
+
+---
+
+# Decimal versus RANGE
+
+Existing decimal behavior must remain intact.
+
+These are different:
+
+```ars
+1.5
+1..5
+```
+
+Expected:
+
+```text
+NUMBER(1.5)
+```
+
+versus:
+
+```text
+NUMBER(1)
+RANGE("..")
+NUMBER(5)
+```
+
+Do not modify the numeric scanner in a way that interprets:
+
+```text
+1..5
+```
+
+as:
+
+```text
+NUMBER(1.)
+DOT
+NUMBER(5)
+```
+
+or `NUMBER(1.0)`.
+
+---
+
+# NULL_COALESCE
+
+ARS null coalescing uses:
+
+```text
+??
+```
+
+Example:
+
+```ars
+value ?? fallback
+```
+
+must produce:
+
+```text
+IDENT("value")
+NULL_COALESCE("??")
+IDENT("fallback")
+EOF
+```
+
+Do not implement fallback evaluation.
+
+---
+
+# Bare question mark
+
+A single:
+
+```text
+?
+```
+
+is not part of the required ARS 0.0.1 token set.
+
+Therefore:
+
+```text
+?
+```
+
+must remain unsupported.
+
+Do not silently emit a token for it.
+
+Do not introduce QUESTION token.
+
+---
+
+# Longest-match principle
+
+The lexer must follow longest-match behavior for overlapping operators.
+
+At minimum:
+
+```text
+--  before -
+..  before .
+!=  as one token
+<=  before <
+>=  before >
+??  as one token
+```
+
+Existing numeric percentage recognition must also remain higher priority than standalone `%` where appropriate:
+
+```text
+80% -> PERCENTAGE
+```
+
+---
+
+# Important scanner priority
+
+Conceptually, priority should preserve constructs approximately like:
+
+```text
+whitespace / physical newline
+
+comments (`--`)
+
+strings
+
+constant identifiers
+
+identifiers / keywords
+
+numbers / durations / percentages
+
+multi-character operators:
+    !=
+    <=
+    >=
+    ..
+    ??
+
+single-character operators:
+    +
+    -
+    *
+    /
+    %
+    =
+    <
+    >
+
+single-character punctuation:
+    :
+    ,
+    .
+    (
+    )
+    [
+    ]
+    {
+    }
+
+unsupported input
+```
+
+The exact implementation structure may differ.
+
+Do not reorder working scanners unnecessarily if equivalent semantics already exist.
+
+---
+
+# Prefer operator tables where sensible
+
+A small mapping is appropriate.
+
+For example conceptually:
+
+```python
+MULTI_CHAR_TOKENS = {
+    "!=": TokenType.NE,
+    "<=": TokenType.LTE,
+    ">=": TokenType.GTE,
+    "..": TokenType.RANGE,
+    "??": TokenType.NULL_COALESCE,
+}
+```
+
+and:
+
+```python
+SINGLE_CHAR_OPERATORS = {
+    "+": TokenType.PLUS,
+    "-": TokenType.MINUS,
+    "*": TokenType.STAR,
+    "/": TokenType.SLASH,
+    "%": TokenType.MOD,
+    "=": TokenType.EQ,
+    "<": TokenType.LT,
+    ">": TokenType.GT,
+}
+```
+
+The exact naming/location is not mandatory.
+
+Avoid over-engineering a generic lexer framework.
+
+---
+
+# Comment conflict
+
+Comment recognition MUST continue to happen before MINUS recognition.
+
+Tests must explicitly prove:
+
+```ars
+-- hello
+```
+
+still emits no MINUS tokens.
+
+Likewise:
+
+```ars
+--- hello
+```
+
+should follow the existing comment rule:
+
+the first `--` starts a comment, therefore the remaining `- hello` belongs to comment text.
+
+Do not reinterpret it as MINUS followed by comment.
+
+---
+
+# Percentage conflict
+
+Existing:
+
+```ars
+92.5%
+```
+
+must remain one:
+
+```text
+PERCENTAGE("92.5%")
+```
+
+But:
+
+```ars
+92.5 % 2
+```
+
+must tokenize:
+
+```text
+NUMBER(92.5)
+MOD("%")
+NUMBER(2)
+EOF
+```
+
+---
+
+# Operators inside strings
+
+All operators inside strings remain ordinary string content.
+
+Example:
+
+```ars
+"a >= b ?? c"
 ```
 
 must remain exactly one:
 
 ```text
-STRING("api.example.com")
+STRING("a >= b ?? c")
 ```
-
-No DOT tokens are emitted inside strings.
-
----
-
-# Commas inside strings
 
 Likewise:
 
 ```ars
-'a,b,c'
+'1..1000'
 ```
 
-must remain one STRING token.
+remains STRING.
 
 ---
 
-# Brackets/braces inside strings
+# Operators inside comments
 
-Examples:
+Operators inside comments must be ignored.
 
-```ars
-'[hello]'
-'{status}'
-'(test)'
-```
-
-must remain STRING content.
-
-Do not recursively tokenize punctuation inside strings.
-
----
-
-# Comments interaction
-
-Source:
+Example:
 
 ```ars
-host: 'api' -- comment
+-- x >= 10 ?? fallback 1..100
 ```
 
-with trailing newline must produce:
+with newline produces only:
 
 ```text
-IDENT
-COLON
-STRING
 NEWLINE
 EOF
 ```
 
-Comment contents remain ignored.
+No operator tokens are emitted.
 
 ---
 
-# No delimiter balancing in lexer
+# No operator semantics in lexer
 
-The lexer does NOT validate balanced delimiters.
+The lexer does NOT decide:
+
+```text
+binary versus unary
+precedence
+associativity
+type checking
+valid operand combinations
+```
 
 For example:
 
 ```ars
-(
+-10
 ```
 
-still produces:
+may now tokenize as:
 
 ```text
-LPAREN
+MINUS("-")
+NUMBER(10)
 EOF
 ```
 
-The lexer must not raise an error because `)` is missing.
+This does NOT mean negative-number semantics have been implemented.
+
+The parser will later decide whether MINUS is unary or binary.
 
 Likewise:
 
 ```ars
-]
+1 + * 2
 ```
 
 is lexically valid as:
 
 ```text
-RBRACKET
+NUMBER
+PLUS
+STAR
+NUMBER
+```
+
+The lexer must not reject it for syntactic invalidity.
+
+That is parser territory.
+
+---
+
+# No operator combinations beyond specified forms
+
+Do not invent meaning for:
+
+```text
+==
+===
+&&
+||
+**
+//
++=
+-=
+*=
+/=
+%=
+
+=>
+=<
+<>
+...
+???
+```
+
+If individual characters are otherwise supported, some may naturally tokenize as multiple existing tokens.
+
+That is acceptable.
+
+Example:
+
+```text
+==
+```
+
+may become:
+
+```text
+EQ
+EQ
+```
+
+Do not introduce `EQEQ`.
+
+Whether the parser later rejects this is outside this task.
+
+---
+
+# Keyword logical operators remain keywords
+
+Existing:
+
+```text
+and
+or
+not
+is
+in
+```
+
+remain keyword token types.
+
+Do NOT introduce symbolic alternatives:
+
+```text
+&&
+||
+!
+```
+
+Logical syntax remains what the current token model/specification defines.
+
+---
+
+# Position tracking
+
+Every operator token starts at the first source character of that operator.
+
+Example:
+
+```text
+"  >="
+```
+
+must produce GTE at:
+
+```text
+line 1
+column 3
+```
+
+Example:
+
+```text
+"1..10"
+```
+
+positions should be:
+
+```text
+NUMBER(1)      column 1
+RANGE("..")    column 2
+NUMBER(10)     column 4
+EOF            column 6
+```
+
+Verify exact values according to existing 1-based cursor semantics.
+
+---
+
+# Operators across physical newlines
+
+Multi-character operators may NOT span source lines.
+
+For example:
+
+```text
+>
+=
+```
+
+on two physical lines must be:
+
+```text
+GT
+NEWLINE
+EQ
+```
+
+not GTE.
+
+Similarly:
+
+```text
+.
+.
+```
+
+across a newline must not form RANGE.
+
+Multi-character matching only considers adjacent source characters.
+
+---
+
+# CRLF regression
+
+Existing CRLF normalization must remain unchanged.
+
+Operators adjacent to CRLF must not affect newline handling.
+
+---
+
+# Examples that should now tokenize fully
+
+## Arithmetic-shaped expression
+
+```ars
+result: a + b * 2
+```
+
+Expected categories:
+
+```text
+IDENT
+COLON
+IDENT
+PLUS
+IDENT
+STAR
+NUMBER
 EOF
 ```
 
-Delimiter matching belongs to parser/validator stages.
+No precedence semantics yet.
 
 ---
 
-# No contextual punctuation behavior
+## Comparison-shaped expression
 
-Punctuation tokens are purely lexical.
-
-Examples:
-
-```text
-::
-,,,
-(((
-]]]
-{}[]
+```ars
+status = 200
 ```
 
-should tokenize as their corresponding token sequences.
+Expected:
 
-Do not add parser-like restrictions.
+```text
+IDENT
+EQ
+NUMBER
+EOF
+```
 
 ---
 
-# Recommended implementation shape
+## Compound comparison examples
 
-A small mapping is appropriate:
-
-```python
-SINGLE_CHAR_TOKENS = {
-    ":": TokenType.COLON,
-    ",": TokenType.COMMA,
-    ".": TokenType.DOT,
-    "(": TokenType.LPAREN,
-    ")": TokenType.RPAREN,
-    "[": TokenType.LBRACKET,
-    "]": TokenType.RBRACKET,
-    "{": TokenType.LBRACE,
-    "}": TokenType.RBRACE,
-}
+```ars
+latency >= 500
 ```
 
-The exact location/name may differ.
+→ GTE
 
-Avoid a large chain of duplicated `elif` statements if a simple mapping keeps the lexer clearer.
+```ars
+usage <= 80
+```
 
-However, do not over-engineer a generic token registry.
+→ LTE
+
+```ars
+status != 500
+```
+
+→ NE
 
 ---
 
-# Scanner priority
+## Range
 
-Existing higher-level token scanners must remain higher priority where necessary.
-
-Examples:
-
-```text
-3.14
+```ars
+ports: 1..1000
 ```
 
-must be scanned by the NUMBER logic before standalone DOT can interfere.
-
-Strings must consume punctuation internally.
-
-Comments must consume their contents.
-
-Constant identifiers remain unchanged.
-
-A reasonable conceptual order is:
+Expected:
 
 ```text
-whitespace/newline
-comments
-strings
-constant identifiers
-identifiers/keywords
-numbers + duration/percentage
-single-character punctuation
-unsupported input
+IDENT("ports")
+COLON
+NUMBER(1)
+RANGE("..")
+NUMBER(1000)
+EOF
 ```
 
-Follow the existing implementation if its order already provides equivalent semantics.
+---
+
+## Stepped range
+
+```ars
+ports: 2..1000 by 2
+```
+
+Expected:
+
+```text
+IDENT
+COLON
+NUMBER
+RANGE
+NUMBER
+BY
+NUMBER
+EOF
+```
+
+---
+
+## Null coalescing
+
+```ars
+value: response ?? null
+```
+
+Expected:
+
+```text
+IDENT
+COLON
+IDENT
+NULL_COALESCE
+NULL
+EOF
+```
 
 ---
 
@@ -690,35 +1300,27 @@ Follow the existing implementation if its order already provides equivalent sema
 
 Do NOT implement:
 
-- `+`
-- `-`
-- `*`
-- `/`
-- `%` as modulo operator
-- `=`
-- `!=`
-- `<`
-- `<=`
-- `>`
-- `>=`
-- `..` RANGE
-- `??`
-- unary operators
-- parser precedence
-- member access AST
-- function call AST
-- list AST
-- dictionary AST
-- INDENT
-- DEDENT
-- parser
-- AST
-- validator
-- interpreter
-- runtime
-- WARN
-- networking
-- concurrency.
+- parser;
+- Pratt parser;
+- precedence;
+- associativity;
+- unary AST nodes;
+- binary AST nodes;
+- range AST nodes;
+- null-coalescing AST nodes;
+- arithmetic;
+- comparison evaluation;
+- runtime ranges;
+- short-circuit semantics;
+- assignment semantics;
+- INDENT;
+- DEDENT;
+- validator;
+- interpreter;
+- WARN;
+- networking;
+- concurrency;
+- f-strings.
 
 Do not begin the next milestone.
 
@@ -735,33 +1337,29 @@ tests/lexer/
 Prefer:
 
 ```text
-tests/lexer/test_punctuation.py
+tests/lexer/test_operators.py
 ```
 
 At minimum cover the following.
 
 ---
 
-## Every punctuation token
+## Single-character arithmetic operators
 
-Tokenize:
+Source:
 
 ```text
-":,.()[]{}"
+"+ - * / %"
 ```
 
 Expected:
 
 ```text
-COLON
-COMMA
-DOT
-LPAREN
-RPAREN
-LBRACKET
-RBRACKET
-LBRACE
-RBRACE
+PLUS
+MINUS
+STAR
+SLASH
+MOD
 EOF
 ```
 
@@ -769,259 +1367,390 @@ Verify token values and positions.
 
 ---
 
-## Assignment-shaped source
+## Comparison operators
 
 Source:
 
-```ars
-host: 'node1'
+```text
+"= != < <= > >="
 ```
 
 Expected:
 
 ```text
-IDENT("host")
-COLON(":")
-STRING("node1")
+EQ
+NE
+LT
+LTE
+GT
+GTE
+EOF
+```
+
+Verify longest-match behavior.
+
+---
+
+## Range
+
+Source:
+
+```text
+"1..1000"
+```
+
+Expected exactly:
+
+```text
+NUMBER(1)
+RANGE("..")
+NUMBER(1000)
+EOF
+```
+
+The former DOT/DOT temporary behavior must disappear.
+
+---
+
+## Stepped range
+
+Source:
+
+```text
+"2..1000 by 2"
+```
+
+Expected:
+
+```text
+NUMBER
+RANGE
+NUMBER
+BY
+NUMBER
 EOF
 ```
 
 ---
 
-## Constant-shaped source
+## Decimal versus range
 
 Source:
 
-```ars
-#timeout: 3
+```text
+"1.5 1..5"
 ```
 
 Expected:
 
 ```text
-CONSTANT_IDENT("timeout")
-COLON
+NUMBER(1.5)
+NUMBER(1)
+RANGE
+NUMBER(5)
+EOF
+```
+
+---
+
+## DOT versus RANGE
+
+Source:
+
+```text
+"response.data 1..5"
+```
+
+must distinguish DOT and RANGE correctly.
+
+---
+
+## Null coalescing
+
+Source:
+
+```text
+"value ?? fallback"
+```
+
+Expected:
+
+```text
+IDENT
+NULL_COALESCE
+IDENT
+EOF
+```
+
+---
+
+## Bare question mark
+
+Source:
+
+```text
+"?"
+```
+
+must raise the current lexer-level error.
+
+---
+
+## Not-equal versus bare bang
+
+```text
+"!="
+```
+
+works.
+
+```text
+"!"
+```
+
+must remain unsupported.
+
+---
+
+## Comment priority over MINUS
+
+Source:
+
+```text
+"-- comment\n- 1"
+```
+
+Expected:
+
+```text
+NEWLINE
+MINUS
+NUMBER(1)
+EOF
+```
+
+There must be no MINUS tokens from the comment opener.
+
+---
+
+## Triple minus/comment behavior
+
+Source:
+
+```text
+"--- comment\n"
+```
+
+must follow existing comment semantics and produce:
+
+```text
+NEWLINE
+EOF
+```
+
+because the initial `--` begins a comment.
+
+---
+
+## Minus operators separated
+
+Source:
+
+```text
+"- -"
+```
+
+Expected:
+
+```text
+MINUS
+MINUS
+EOF
+```
+
+---
+
+## Percentage versus modulo
+
+Source:
+
+```text
+"80% 80 % 3"
+```
+
+Expected:
+
+```text
+PERCENTAGE("80%")
+NUMBER(80)
+MOD("%")
 NUMBER(3)
 EOF
 ```
 
 ---
 
-## Function-call-shaped source
+## Decimal percentage regression
 
 Source:
-
-```ars
-print('hello')
-```
-
-Expected:
 
 ```text
-IDENT("print")
-LPAREN
-STRING("hello")
-RPAREN
-EOF
-```
-
----
-
-## List-shaped source
-
-Source:
-
-```ars
-ports: [22, 80, 443]
-```
-
-Expected token sequence:
-
-```text
-IDENT
-COLON
-LBRACKET
-NUMBER
-COMMA
-NUMBER
-COMMA
-NUMBER
-RBRACKET
-EOF
-```
-
-Verify values.
-
----
-
-## Member-access-shaped source
-
-Source:
-
-```ars
-response.data
-```
-
-Expected:
-
-```text
-IDENT("response")
-DOT
-IDENT("data")
-EOF
-```
-
----
-
-## Decimal regression
-
-Source:
-
-```ars
-3.14
+"92.5%"
 ```
 
 must remain:
 
 ```text
-NUMBER(3.14)
+PERCENTAGE("92.5%")
 EOF
 ```
 
 ---
 
-## Future range compatibility
+## Equality style
 
 Source:
-
-```ars
-1..1000
-```
-
-RANGE is NOT implemented yet.
-
-Expected temporary behavior is acceptable as:
 
 ```text
-NUMBER(1)
-DOT
-DOT
-NUMBER(1000)
-EOF
+"value = 10"
 ```
 
-Verify especially that the first token is NUMBER(1), not NUMBER(1.0).
+must produce EQ.
 
-Do not implement RANGE in this task.
+Do not require `==`.
 
 ---
 
-## Punctuation inside string
+## Colon remains separate
 
 Source:
 
-```ars
-'api.example.com:443/path'
+```text
+"value: 10"
 ```
 
-must remain one STRING token.
-
----
-
-## Delimiters inside string
-
-Source:
-
-```ars
-'[a, b, {c}]'
-```
-
-must remain one STRING.
-
----
-
-## Comment interaction
-
-Source:
-
-```ars
-host: 'api' -- comment\n
-```
-
-must produce:
+must still produce:
 
 ```text
 IDENT
 COLON
-STRING
+NUMBER
+EOF
+```
+
+This verifies assignment syntax remains lexically distinct from equality comparison.
+
+---
+
+## Arithmetic-shaped source
+
+Source:
+
+```text
+"result: a + b * 2"
+```
+
+must tokenize fully.
+
+---
+
+## Operators inside strings
+
+Source:
+
+```text
+"\"a >= b ?? 1..10\""
+```
+
+must emit exactly one STRING and EOF.
+
+---
+
+## Operators inside comments
+
+Source containing:
+
+```text
+-- >= <= != ?? .. + - * / %
+```
+
+must not emit operator tokens.
+
+---
+
+## Multi-character operator positions
+
+Verify exact start positions for:
+
+```text
+!=
+<=
+>=
+..
+??
+```
+
+---
+
+## Operators do not cross newline
+
+Test at least:
+
+```text
+">\n="
+```
+
+Expected:
+
+```text
+GT
 NEWLINE
+EQ
+EOF
+```
+
+and:
+
+```text
+".\n."
+```
+
+Expected:
+
+```text
+DOT
+NEWLINE
+DOT
 EOF
 ```
 
 ---
 
-## Unbalanced delimiter is lexical
+## Unsupported symbolic logical operators
 
-Source:
+Do not add support for `&&` or `||`.
 
-```text
-"("
-```
-
-must produce:
-
-```text
-LPAREN
-EOF
-```
-
-without lexer failure.
+If these currently fail lexically, preserve that behavior.
 
 ---
 
-## Closing delimiter alone
+## Existing keyword operators
 
-Source:
-
-```text
-"]"
-```
-
-must produce:
+Ensure:
 
 ```text
-RBRACKET
-EOF
+"and or not is in"
 ```
 
----
-
-## Position tracking
-
-Source:
-
-```text
-"  [1, 2]"
-```
-
-verify exact positions for:
-
-```text
-LBRACKET
-NUMBER
-COMMA
-NUMBER
-RBRACKET
-EOF
-```
+continue to emit their existing keyword token types.
 
 ---
 
 ## Regression
 
-Run the full test suite.
+Run the entire test suite.
 
-All existing milestones must remain green.
+All previous lexer milestones must remain green.
 
 ---
 
@@ -1029,21 +1758,26 @@ All existing milestones must remain green.
 
 The task is complete when:
 
-1. `:` works.
-2. `,` works.
-3. standalone `.` works.
-4. parentheses work.
-5. brackets work.
-6. braces work.
-7. punctuation token values preserve source characters.
-8. positions are correct.
-9. decimal NUMBER behavior remains unchanged.
-10. string/comment behavior remains unchanged.
-11. lexer does not attempt delimiter balancing.
-12. RANGE is not implemented.
-13. operators are not implemented.
-14. full test suite passes.
-15. no next milestone was implemented.
+1. PLUS works.
+2. MINUS works.
+3. STAR works.
+4. SLASH works.
+5. MOD works.
+6. EQ works with single `=`.
+7. NE works.
+8. LT/LTE work.
+9. GT/GTE work.
+10. RANGE `..` works.
+11. NULL_COALESCE `??` works.
+12. longest-match behavior is correct.
+13. `--` remains comment syntax.
+14. `%` still participates in percentage literals where appropriate.
+15. DOT and RANGE remain distinct.
+16. decimal numbers remain correct.
+17. operator token values/positions are correct.
+18. no parser/operator semantics were implemented.
+19. full test suite passes.
+20. no next milestone was implemented.
 
 ---
 
@@ -1065,14 +1799,14 @@ Exact command and result.
 
 ## Decisions
 
-Only decisions authorized by this task/specification.
+Only decisions authorized by the task/specification.
 
 ## Ambiguities
 
-Any specification ambiguity discovered.
+Any language-design ambiguity found.
 
 ## Next milestone
 
-`Lexer: operators and longest-match tokenization`
+`Lexer: INDENT and DEDENT`
 
 Do not implement it.

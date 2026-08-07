@@ -1,6 +1,6 @@
 import pytest
 
-from ars.lexer import Lexer, LexerError
+from ars.lexer import Lexer
 from ars.tokens import Token, TokenType
 
 
@@ -68,10 +68,8 @@ def test_comment_followed_by_crlf_emits_one_newline() -> None:
     ]
 
 
-def test_single_minus_remains_unsupported() -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer("-").tokenize()
-
-    assert error.value.character == "-"
-    assert error.value.line == 1
-    assert error.value.column == 1
+def test_single_minus_is_not_treated_as_comment() -> None:
+    assert Lexer("-").tokenize() == [
+        Token(TokenType.MINUS, "-", 1, 1),
+        Token(TokenType.EOF, None, 1, 2),
+    ]

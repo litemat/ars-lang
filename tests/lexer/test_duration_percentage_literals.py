@@ -1,6 +1,6 @@
 import pytest
 
-from ars.lexer import Lexer, LexerError
+from ars.lexer import Lexer
 from ars.tokens import Token, TokenType
 
 
@@ -115,13 +115,13 @@ def test_dot_adjacent_to_suffixed_literal_stays_a_separate_token(
     assert Lexer(source).tokenize() == expected
 
 
-def test_trailing_dot_does_not_attach_percentage_suffix() -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer("1.%").tokenize()
-
-    assert error.value.character == "%"
-    assert error.value.line == 1
-    assert error.value.column == 3
+def test_trailing_dot_keeps_modulo_separate_from_number() -> None:
+    assert Lexer("1.%").tokenize() == [
+        Token(TokenType.NUMBER, 1, 1, 1),
+        Token(TokenType.DOT, ".", 1, 2),
+        Token(TokenType.MOD, "%", 1, 3),
+        Token(TokenType.EOF, None, 1, 4),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -149,28 +149,25 @@ def test_duration_units_remain_identifiers_without_number(source: str) -> None:
 
 
 def test_whitespace_prevents_percentage_literal() -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer("80 %").tokenize()
+    assert Lexer("80 %").tokenize() == [
+        Token(TokenType.NUMBER, 80, 1, 1),
+        Token(TokenType.MOD, "%", 1, 4),
+        Token(TokenType.EOF, None, 1, 5),
+    ]
 
-    assert error.value.character == "%"
-    assert error.value.line == 1
-    assert error.value.column == 4
 
-
-def test_negative_sign_is_not_part_of_suffixed_literal() -> None:
-    with pytest.raises(LexerError) as error:
-        Lexer("-5s").tokenize()
-
-    assert error.value.character == "-"
-    assert error.value.line == 1
-    assert error.value.column == 1
+def test_minus_is_not_part_of_suffixed_literal() -> None:
+    assert Lexer("-5s").tokenize() == [
+        Token(TokenType.MINUS, "-", 1, 1),
+        Token(TokenType.DURATION, "5s", 1, 2),
+        Token(TokenType.EOF, None, 1, 4),
+    ]
 
 
 def test_range_compatibility_is_preserved() -> None:
     assert Lexer("1..1000").tokenize() == [
         Token(TokenType.NUMBER, 1, 1, 1),
-        Token(TokenType.DOT, ".", 1, 2),
-        Token(TokenType.DOT, ".", 1, 3),
+        Token(TokenType.RANGE, "..", 1, 2),
         Token(TokenType.NUMBER, 1000, 1, 4),
         Token(TokenType.EOF, None, 1, 8),
     ]
