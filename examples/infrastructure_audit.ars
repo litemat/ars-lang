@@ -1,0 +1,209 @@
+-- ============================================================
+-- ARS — Infrastructure Readiness Audit
+-- First executable vertical showcase
+-- ============================================================
+
+-- Configuration
+
+#required_disk_gb: 20
+#critical_cpu: 85
+#critical_latency_ms: 250
+#max_score: 100
+
+#default_timeout: 3s
+#warning_cpu_display: 80%
+
+#service_ports: 8000..8010 by 2
+
+
+-- ------------------------------------------------------------
+-- Simulated infrastructure input
+--
+-- Later ARS versions will replace many of these values with:
+--
+-- target.ping()
+-- target.tcp(443).open()
+-- response.code
+--
+-- For the current runtime we provide the values directly.
+-- ------------------------------------------------------------
+
+host: "prod-api-01"
+environment: "production"
+
+ping_ok: true
+dns_ok: true
+tls_ok: true
+
+database_ok: true
+queue_ok: true
+
+disk_free_gb: 64
+cpu_percent: 38.5
+latency_ms: 84
+
+configured_timeout: null
+maintenance_mode: false
+
+
+-- ------------------------------------------------------------
+-- Null coalescing
+-- ------------------------------------------------------------
+
+timeout: configured_timeout ?? default_timeout
+
+-- Important ARS behavior:
+-- ?? checks null only.
+-- false does NOT trigger the fallback.
+
+effective_maintenance: maintenance_mode ?? true
+
+
+-- ------------------------------------------------------------
+-- Derived checks
+-- ------------------------------------------------------------
+
+network_ready: ping_ok and dns_ok and tls_ok
+services_ready: database_ok and queue_ok
+
+disk_ready: disk_free_gb >= required_disk_gb
+cpu_ready: cpu_percent < critical_cpu
+resources_ready: disk_ready and cpu_ready
+
+latency_ready: latency_ms < critical_latency_ms
+
+system_ready: network_ready and services_ready and resources_ready and latency_ready
+
+-- ------------------------------------------------------------
+-- Score calculation
+-- ------------------------------------------------------------
+
+score: 0
+
+if network_ready:
+    score: score + 25
+    print("[OK] network checks passed")
+else:
+    print("[FAIL] network checks failed")
+
+if services_ready:
+    score: score + 25
+    print("[OK] service dependencies passed")
+else:
+    print("[FAIL] service dependencies failed")
+
+if resources_ready:
+    score: score + 25
+    print("[OK] resource checks passed")
+else:
+    print("[WARN] resource checks failed")
+
+if latency_ready:
+    score: score + 25
+    print("[OK] latency check passed")
+else:
+    print("[WARN] latency is too high")
+
+
+-- ------------------------------------------------------------
+-- Report header
+-- ------------------------------------------------------------
+
+print("")
+print("========================================")
+print("       ARS INFRASTRUCTURE AUDIT")
+print("========================================")
+
+print("host:", host)
+print("environment:", environment)
+
+print("")
+print("configuration:")
+print("  timeout:", timeout)
+print("  warning cpu:", warning_cpu_display)
+print("  service ports:", service_ports)
+
+print("")
+print("metrics:")
+print("  latency ms:", latency_ms)
+print("  cpu percent:", cpu_percent)
+print("  disk free gb:", disk_free_gb)
+
+print("")
+print("checks:")
+print("  network:", network_ready)
+print("  services:", services_ready)
+print("  resources:", resources_ready)
+print("  latency:", latency_ready)
+
+print("")
+print("score:", score, "/", max_score)
+
+
+-- ------------------------------------------------------------
+-- Final status
+-- ------------------------------------------------------------
+
+status: "UNKNOWN"
+
+if effective_maintenance:
+    status: "MAINTENANCE"
+elif system_ready:
+    if score = max_score:
+        status: "READY"
+    elif score >= 75:
+        status: "DEGRADED"
+    else:
+        status: "UNHEALTHY"
+else:
+    if score >= 75:
+        status: "DEGRADED"
+    else:
+        status: "CRITICAL"
+
+
+-- ------------------------------------------------------------
+-- Final decision
+-- ------------------------------------------------------------
+
+print("")
+print("----------------------------------------")
+print("final status:", status)
+
+if status = "READY":
+    print("deployment decision: ALLOW")
+elif status = "DEGRADED":
+    print("deployment decision: REVIEW")
+elif status = "MAINTENANCE":
+    print("deployment decision: BLOCK - maintenance")
+else:
+    print("deployment decision: BLOCK")
+
+print("----------------------------------------")
+
+
+-- ------------------------------------------------------------
+-- Additional diagnostic logic
+-- ------------------------------------------------------------
+
+if not ping_ok:
+    print("diagnostic: host is unreachable")
+elif not dns_ok:
+    print("diagnostic: DNS resolution failed")
+elif not tls_ok:
+    print("diagnostic: TLS check failed")
+elif not database_ok:
+    print("diagnostic: database unavailable")
+elif not queue_ok:
+    print("diagnostic: message queue unavailable")
+elif not disk_ready:
+    print("diagnostic: insufficient disk space")
+elif not cpu_ready:
+    print("diagnostic: CPU threshold exceeded")
+elif not latency_ready:
+    print("diagnostic: latency threshold exceeded")
+else:
+    print("diagnostic: no blocking issues detected")
+
+print("")
+print("audit completed")
