@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from ars.ast import Node
-from ars.interpreter import Interpreter, UnsupportedNodeError
+from ars.interpreter import Interpreter
 from ars.lexer import Lexer
 from ars.parser import Parser
 from ars.runtime.scope import Scope
@@ -187,14 +187,16 @@ def test_full_lexer_parser_interpreter_print_integration() -> None:
     assert result is None
 
 
-def test_if_statement_remains_unsupported_even_with_print_body() -> None:
-    with pytest.raises(UnsupportedNodeError) as raised:
-        evaluate_source(
-            'if true:\n    print("yes")',
-            interpreter=Interpreter(output=lambda line: None),
-        )
+def test_if_statement_uses_existing_print_builtin() -> None:
+    lines: list[str] = []
 
-    assert raised.value.node_type.__name__ == "IfStatement"
+    result = evaluate_source(
+        'if true:\n    print("yes")',
+        interpreter=Interpreter(output=lines.append),
+    )
+
+    assert result is None
+    assert lines == ["yes"]
 
 
 def test_empty_program_emits_nothing() -> None:

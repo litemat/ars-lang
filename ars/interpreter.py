@@ -6,12 +6,14 @@ from ars.ast import (
     AssignmentStatement,
     BinaryExpression,
     BinaryOperator,
+    Block,
     BooleanLiteral,
     CallExpression,
     ConstantDeclaration,
     DurationLiteral,
     ExpressionStatement,
     Identifier,
+    IfStatement,
     Node,
     NullCoalesceExpression,
     NullLiteral,
@@ -19,6 +21,7 @@ from ars.ast import (
     PercentageLiteral,
     Program,
     RangeExpression,
+    Statement,
     StringLiteral,
     UnaryExpression,
     UnaryOperator,
@@ -54,14 +57,15 @@ class InvalidOperandError(EvaluationError):
 
     def __init__(
         self,
-        operator: UnaryOperator | BinaryOperator,
+        operator: UnaryOperator | BinaryOperator | str,
         *operands: object,
     ) -> None:
         self.operator = operator
         self.operand_types = tuple(type(operand) for operand in operands)
         type_names = ", ".join(type_.__name__ for type_ in self.operand_types)
+        operator_name = operator if isinstance(operator, str) else operator.value
         super().__init__(
-            f"Invalid operand type(s) for {operator.value!r}: {type_names}"
+            f"Invalid operand type(s) for {operator_name!r}: {type_names}"
         )
 
 
@@ -124,6 +128,8 @@ class Interpreter:
 
         if isinstance(node, Program):
             return await self._evaluate_program(node, scope)
+        if isinstance(node, Block):
+            return await self._evaluate_block(node, scope)
 
         if isinstance(node, NumberLiteral):
             return node.value
@@ -157,6 +163,8 @@ class Interpreter:
             return await self._evaluate_constant(node, scope)
         if isinstance(node, ExpressionStatement):
             return await self._evaluate(node.expression, scope)
+        if isinstance(node, IfStatement):
+            return await self._evaluate_if(node, scope)
 
         raise UnsupportedNodeError(node)
 
@@ -169,10 +177,36 @@ class Interpreter:
             raise
 
     async def _evaluate_program(self, node: Program, scope: Scope) -> object:
+        return await self._evaluate_statements(node.statements, scope)
+
+    async def _evaluate_block(self, node: Block, scope: Scope) -> object:
+        return await self._evaluate_statements(node.statements, scope)
+
+    async def _evaluate_statements(
+        self,
+        statements: tuple[Statement, ...],
+        scope: Scope,
+    ) -> object:
         result: object = None
-        for statement in node.statements:
+        for statement in statements:
             result = await self._evaluate(statement, scope)
         return result
+
+    async def _evaluate_if(self, node: IfStatement, scope: Scope) -> object:
+        condition = await self._evaluate(node.condition, scope)
+        self._require_boolean("if condition", condition)
+        if condition:
+            return await self._evaluate(node.then_block, scope)
+
+        for clause in node.elif_clauses:
+            condition = await self._evaluate(clause.condition, scope)
+            self._require_boolean("elif condition", condition)
+            if condition:
+                return await self._evaluate(clause.body, scope)
+
+        if node.else_block is not None:
+            return await self._evaluate(node.else_block, scope)
+        return None
 
     async def _evaluate_assignment(
         self,
@@ -372,7 +406,7 @@ class Interpreter:
 
     @staticmethod
     def _require_boolean(
-        operator: UnaryOperator | BinaryOperator,
+        operator: UnaryOperator | BinaryOperator | str,
         operand: object,
     ) -> None:
         if type(operand) is not bool:

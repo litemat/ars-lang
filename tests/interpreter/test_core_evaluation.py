@@ -411,13 +411,6 @@ def test_program_stops_at_unsupported_member_call_without_skipping_it() -> None:
         interpreter.global_scope.get("after")
 
 
-def test_parsed_if_statement_remains_unsupported() -> None:
-    with pytest.raises(UnsupportedNodeError) as raised:
-        evaluate_source("if true:\n    value: 1")
-
-    assert raised.value.node_type.__name__ == "IfStatement"
-
-
 def test_full_lexer_parser_interpreter_program_integration() -> None:
     source = (
         "#limit: 10\n"
