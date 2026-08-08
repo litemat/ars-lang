@@ -1,63 +1,38 @@
-# TASK 029 — Parser: if / elif / else statements
+# TASK 030 — Interpreter: foundation and lexical scopes
 
 ## Goal
 
-Implement ARS conditional statements:
+Create the first execution-layer foundation for ARS 0.0.1.
 
-```ars
-if condition:
-    ...
+This milestone introduces:
 
-elif other_condition:
-    ...
+- an asynchronous Interpreter entry point;
+- lexical Scope infrastructure;
+- runtime bindings;
+- parent-scope lookup;
+- mutable versus constant binding metadata;
+- focused runtime/interpreter errors;
+- infrastructure required by later expression/statement evaluation.
 
-else:
-    ...
-```
+This milestone does NOT yet evaluate ARS expressions or statements.
 
-Examples:
+In particular, do NOT implement:
 
-```ars
-if ready:
-    print("yes")
-```
+- literal evaluation;
+- arithmetic;
+- comparisons;
+- logical operators;
+- null coalescing;
+- ranges;
+- assignment execution;
+- constant declaration execution;
+- call execution;
+- `print`;
+- IF execution;
+- WARN;
+- concurrency.
 
-```ars
-if response.code = 200:
-    status: "healthy"
-else:
-    status: "unknown"
-```
-
-```ars
-if response.code = 200:
-    status: "healthy"
-elif response.code >= 500:
-    status: "critical"
-else:
-    status: "unknown"
-```
-
-This milestone adds:
-
-- `IfStatement`;
-- `ElifClause`;
-- optional `elif` clauses;
-- optional `else` block;
-- use of the existing reusable `Block`;
-- nested `if` statements through existing `parse_statement()` recursion.
-
-Do NOT implement conditional execution yet.
-
-Do NOT implement:
-
-- interpreter semantics;
-- truthiness;
-- WARN propagation;
-- functions;
-- loops;
-- `except`;
-- `when`.
+The point of TASK 030 is to establish a stable execution architecture before semantics are added.
 
 ---
 
@@ -68,15 +43,13 @@ Before editing code, read:
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- conditional / if / elif / else / block sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
-- relevant parts of `docs/grammar/GRAMMAR.md`
-- `ars/tokens.py`
+- interpreter/runtime/scope sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
+- relevant architecture notes in `docs/grammar/GRAMMAR.md` only if they affect AST ownership
 - `ars/ast.py`
-- `ars/parser.py`
-- Block parsing tests
-- Program parsing tests
-- statement parsing tests
-- expression precedence tests
+- `ars/interpreter.py`
+- current `ars/runtime/` package
+- current interpreter/runtime tests if any
+- current parser/AST tests only as needed to understand production node types
 
 Current target remains:
 
@@ -84,1137 +57,1053 @@ Current target remains:
 ARS 0.0.1
 ```
 
-Do not implement later-version functionality.
+Do not implement ARS 0.0.2/0.0.3 runtime functionality.
 
 ---
 
-# Existing parser status
+# Architectural requirement
 
-Currently implemented:
+The execution pipeline remains:
 
 ```text
-SOURCE
- ↓
-LEXER
- ↓
-TOKENS
-
-EXPRESSIONS ✅
-
-STATEMENTS
-├── assignment ✅
-├── constant declaration ✅
-└── expression statement ✅
-
-PROGRAM ✅
-BLOCK / INDENT / DEDENT ✅
+ARS source
+    ↓
+Lexer
+    ↓
+Tokens
+    ↓
+Parser
+    ↓
+AST
+    ↓
+Validator
+    ↓
+Interpreter
+    ↓
+ARS Runtime
+    ↓
+Python primitives
 ```
 
-TASK 029 adds the first compound Statement.
+Do NOT bypass this architecture.
+
+Especially do NOT transpile ARS source into Python and execute it.
+
+Forbidden:
+
+```python
+eval(...)
+exec(...)
+compile(...)
+```
+
+for executing ARS source.
+
+The Interpreter consumes ARS AST nodes.
+
+It does NOT consume source text.
 
 ---
 
-# New AST nodes
+# Async from day one
+
+The public evaluation entry point must be asynchronous from the start.
+
+Conceptually:
+
+```python
+async def evaluate(
+    self,
+    node: Node,
+    scope: Scope | None = None,
+) -> object:
+    ...
+```
+
+Exact return annotation may use a project-local runtime value alias if one already exists.
+
+The important requirement:
+
+```text
+Interpreter.evaluate(...) is async
+```
+
+even though TASK 030 performs no asynchronous I/O.
+
+Do NOT create a synchronous evaluator that will later need to be redesigned.
+
+---
+
+# Why async now
+
+ARS is intended for:
+
+- networking;
+- concurrent I/O;
+- process execution;
+- infrastructure diagnostics;
+- HTTP;
+- files;
+- resilient operations.
+
+Later expressions such as:
+
+```ars
+target.ping()
+target.tcp(443).open()
+```
+
+may require asynchronous runtime work.
+
+Therefore the evaluation call graph must be async before those features arrive.
+
+---
+
+# Interpreter does not own the event loop
+
+Do NOT call:
+
+```python
+asyncio.run(...)
+```
+
+inside the Interpreter.
+
+Do NOT create or close event loops.
+
+The caller owns asynchronous execution.
+
+Future CLI code may eventually do something equivalent to:
+
+```python
+asyncio.run(interpreter.evaluate(program))
+```
+
+but that is NOT part of TASK 030.
+
+---
+
+# New runtime scope infrastructure
+
+Preferred location:
+
+```text
+ars/runtime/scope.py
+```
 
 Add:
 
 ```text
-IfStatement
-ElifClause
+Binding
+Scope
 ```
 
-Suggested hierarchy:
+plus focused scope exceptions.
 
-```text
-Node
-├── Program
-├── Block
-├── ElifClause
-├── Statement
-│   ├── AssignmentStatement
-│   ├── ConstantDeclaration
-│   ├── ExpressionStatement
-│   └── IfStatement
-└── Expression
-```
+If the repository already has an established runtime-module naming convention, follow it.
 
-`IfStatement` derives from:
-
-```text
-Statement
-```
-
-`ElifClause` derives directly from:
-
-```text
-Node
-```
-
-Do NOT make ElifClause a Statement.
-
-An `elif` cannot exist independently.
+Do not put lexical environment mechanics into AST nodes.
 
 ---
 
-# IfStatement structure
+# Binding
+
+Create an ARS runtime binding record conceptually equivalent to:
+
+```python
+@dataclass(frozen=True, slots=True)
+class Binding:
+    value: object
+    constant: bool = False
+```
+
+This represents one resolved runtime name binding.
+
+The exact value type is intentionally broad for TASK 030.
+
+Do NOT create the complete ARS runtime value hierarchy yet.
+
+---
+
+# Why `object` is acceptable for now
+
+Later ARS runtime values will include language-specific behavior such as:
+
+```text
+null
+WARN
+possibly structured runtime objects
+```
+
+TASK 030 does not define that system.
+
+Scope should simply be capable of storing an opaque runtime value.
+
+Do not prematurely create dozens of wrapper classes such as:
+
+```text
+ArsInteger
+ArsFloat
+ArsString
+ArsBoolean
+ArsDuration
+ArsPercentage
+```
+
+unless they already exist in the repository.
+
+---
+
+# Binding immutability
+
+Binding metadata should behave as a value record.
+
+If a mutable binding receives a new runtime value, Scope may replace its Binding record rather than mutating fields inside a frozen Binding.
+
+This keeps binding state explicit.
+
+---
+
+# Scope
+
+Create a lexical:
+
+```text
+Scope
+```
+
+with:
+
+```text
+parent: Scope | None
+local bindings
+```
+
+Conceptually:
+
+```text
+global scope
+    ↑ parent
+function/block scope
+    ↑ parent
+nested scope
+```
+
+TASK 030 implements only the mechanism.
+
+It does NOT yet decide which AST constructs create child scopes.
+
+---
+
+# Scope isolation
+
+Every Scope owns its own local binding map.
+
+Two independently created scopes must not share a default mutable dictionary.
+
+Avoid code equivalent to:
+
+```python
+def __init__(self, bindings={}):
+```
+
+Use a new binding map per Scope instance.
+
+---
+
+# Scope parent
+
+A Scope may optionally have:
+
+```python
+parent: Scope | None
+```
+
+The root/global Scope has:
+
+```text
+parent = None
+```
+
+A child Scope refers to its lexical parent.
+
+---
+
+# Child creation
+
+A convenience API such as:
+
+```python
+child() -> Scope
+```
+
+is appropriate.
 
 Conceptually:
 
 ```python
-IfStatement(
-    line: int,
-    column: int,
-    condition: Expression,
-    then_block: Block,
-    elif_clauses: tuple[ElifClause, ...],
-    else_block: Block | None,
-)
+global_scope = Scope()
+child_scope = global_scope.child()
 ```
 
-Example:
-
-```ars
-if ready:
-    print("yes")
-```
-
-becomes:
+must result in:
 
 ```text
-IfStatement
-├── condition = Identifier("ready")
-├── then_block = Block(...)
-├── elif_clauses = ()
-└── else_block = None
+child_scope.parent is global_scope
 ```
+
+Do not copy all parent bindings into the child.
+
+Lookup follows the parent chain instead.
 
 ---
 
-# ElifClause structure
+# Local definition primitive
+
+Provide a runtime primitive conceptually equivalent to:
+
+```python
+define(
+    name: str,
+    value: object,
+    *,
+    constant: bool = False,
+) -> None
+```
+
+or a clearly named equivalent such as:
+
+```text
+define_local
+```
+
+A definition belongs to the current Scope only.
+
+---
+
+# Duplicate local definition
+
+Defining the same name twice in the SAME Scope through the low-level definition primitive should fail with a focused Scope error.
+
+Example mechanism:
+
+```python
+scope.define("value", 1)
+scope.define("value", 2)
+```
+
+should raise something conceptually equivalent to:
+
+```text
+DuplicateBindingError
+```
+
+This is runtime infrastructure behavior.
+
+IMPORTANT:
+
+This does NOT yet mean ARS `value: expression` necessarily uses `define()` every time.
+
+TASK 031 will decide how AssignmentStatement maps onto scope primitives according to the ARS specification.
+
+Do not wire AssignmentStatement to this method in TASK 030.
+
+---
+
+# Parent name does not count as local duplicate
+
+Mechanically, a child Scope may define a name that also exists in its parent:
+
+```text
+parent:
+    value
+
+child:
+    value
+```
+
+because duplicate detection is local.
+
+This provides lexical-shadowing capability.
+
+Whether every ARS construct is semantically allowed to shadow a name is a later validator/interpreter policy.
+
+TASK 030 only supplies the mechanism.
+
+---
+
+# Lookup
+
+Provide:
+
+```python
+get(name)
+```
+
+or an equivalent runtime API.
+
+Lookup order:
+
+```text
+current Scope
+    ↓ if missing
+parent
+    ↓
+parent
+    ↓
+...
+```
+
+The nearest binding wins.
+
+---
+
+# Undefined names
+
+If lookup reaches the root without finding a binding, raise a focused exception such as:
+
+```text
+UndefinedNameError
+```
+
+Do NOT return:
+
+```text
+None
+false
+NullLiteral
+```
+
+for a missing runtime name.
+
+Undefined name and ARS `null` are fundamentally different concepts.
+
+---
+
+# Resolve binding
+
+A helper such as:
+
+```python
+resolve_binding(name) -> Binding
+```
+
+is useful.
+
+It should search through lexical parents.
+
+This allows future Interpreter logic to inspect:
+
+```text
+binding.value
+binding.constant
+```
+
+without leaking the mutable bindings dictionary.
+
+---
+
+# Do not expose mutable bindings map
+
+Avoid a public API that lets callers mutate Scope by doing:
+
+```python
+scope.bindings["x"] = ...
+```
+
+If a read-only/introspection property is needed for tests, return a safe view/copy.
+
+Prefer tests through behavior:
+
+```text
+define
+get
+resolve
+rebind
+```
+
+rather than direct internal dictionary mutation.
+
+---
+
+# Rebinding primitive
+
+Provide a separate primitive for modifying an EXISTING binding.
 
 Conceptually:
 
 ```python
-ElifClause(
-    line: int,
-    column: int,
-    condition: Expression,
-    body: Block,
-)
+rebind(name: str, value: object) -> None
+```
+
+It searches the lexical chain for the nearest existing binding.
+
+This is deliberately separate from:
+
+```text
+define
+```
+
+because TASK 030 must not yet decide whether AssignmentStatement means:
+
+- declaration only;
+- reassignment only;
+- define-if-missing;
+- update-nearest;
+- some combination.
+
+The runtime foundation provides mechanisms; language semantics will choose between them.
+
+---
+
+# Rebind nearest binding
+
+Example:
+
+```text
+global:
+    value = 1
+
+child:
+    rebind("value", 2)
+```
+
+should update the nearest resolved mutable binding.
+
+Afterward:
+
+```text
+global.get("value") == 2
+child.get("value") == 2
+```
+
+unless the child has its own local `value`, in which case the child's local binding is the nearest one.
+
+---
+
+# Rebinding undefined name
+
+Calling:
+
+```python
+scope.rebind("missing", value)
+```
+
+when no lexical binding exists should raise:
+
+```text
+UndefinedNameError
+```
+
+Do not implicitly define it.
+
+Again, AssignmentStatement policy is deferred.
+
+---
+
+# Constant binding
+
+A definition may carry:
+
+```text
+constant=True
 ```
 
 Example:
 
-```ars
-elif failed:
-    status: "failed"
+```python
+scope.define(
+    "timeout",
+    some_value,
+    constant=True,
+)
 ```
 
-stores:
-
-```text
-condition = Identifier("failed")
-body      = Block(...)
-```
-
-Do not introduce an `ElifStatement`.
+`resolve_binding("timeout").constant` must be true.
 
 ---
 
-# ELSE representation
+# Constant rebind protection
 
-Do NOT create an ElseStatement unless the current AST architecture clearly requires one.
+The low-level `rebind()` primitive must reject modifying a binding marked constant.
 
-Preferred representation:
+Raise a focused runtime/scope error such as:
 
 ```text
-IfStatement.else_block: Block | None
+ConstantReassignmentError
 ```
 
-`else` has no condition, so a dedicated production node adds little value here.
+Do not silently replace the value.
+
+This gives TASK 031 a clean primitive for constant behavior.
 
 ---
 
-# Source positions
+# Do not implement constant declaration AST execution yet
 
-## IfStatement
-
-Use the consumed:
-
-```text
-IF
-```
-
-token position.
-
-For:
+Even though Scope supports constant metadata, TASK 030 must NOT yet evaluate:
 
 ```ars
-if ready:
+#timeout: 3s
 ```
 
-IfStatement starts at the `i` in `if`.
+That belongs to TASK 031.
+
+There should be no visitor/dispatch branch for ConstantDeclaration yet that evaluates its RHS.
 
 ---
 
-## ElifClause
+# Exception hierarchy
 
-Use the:
+Create a small focused hierarchy.
+
+Conceptually:
 
 ```text
-ELIF
+ScopeError
+├── UndefinedNameError
+├── DuplicateBindingError
+└── ConstantReassignmentError
 ```
 
-token position.
+Exact names may follow repository conventions.
+
+Do not create dozens of speculative runtime exception classes.
 
 ---
 
-## Blocks
+# Error information
 
-Block positions remain determined by the existing TASK 028 rule.
+Where practical, focused scope errors should retain the relevant name.
 
-Do not modify Block source-position behavior.
+Example:
+
+```python
+error.name == "timeout"
+```
+
+A useful human-readable message is appropriate.
+
+Do not attach parser Tokens to runtime scope errors.
 
 ---
 
-# AST immutability
-
-Preserve existing immutable AST conventions.
+# Interpreter foundation
 
 Use:
 
 ```text
-tuple[ElifClause, ...]
+ars/interpreter.py
 ```
 
-for elif clauses.
+for the Interpreter unless existing structure requires another location.
 
-Do not expose mutable branch lists.
-
----
-
-# No execution behavior
-
-Do NOT add:
+Add or complete:
 
 ```text
-evaluate condition
-execute branch
-truthiness
-scope switching
-short circuit
+Interpreter
+InterpreterError
+UnsupportedNodeError
 ```
 
-to AST or Parser.
-
-TASK 029 produces syntax only.
+or similarly focused names.
 
 ---
 
-# Basic IF grammar
+# Interpreter global scope
+
+Each Interpreter gets a root Scope.
+
+Conceptually:
+
+```python
+interpreter = Interpreter()
+interpreter.global_scope
+```
+
+must exist.
+
+Two default Interpreter instances must NOT share a global Scope.
+
+Bad:
+
+```python
+DEFAULT_SCOPE = Scope()
+def __init__(self, scope=DEFAULT_SCOPE):
+```
+
+Good:
+
+create a fresh Scope when no scope is supplied.
+
+---
+
+# Scope injection
+
+Allow an existing root Scope to be supplied if this can be done cleanly:
+
+```python
+scope = Scope()
+interpreter = Interpreter(global_scope=scope)
+```
+
+Then:
+
+```text
+interpreter.global_scope is scope
+```
+
+This makes focused runtime testing and future embedding easier.
+
+Do not copy the injected Scope.
+
+---
+
+# Main evaluate API
 
 Implement:
 
-```text
-IF expression COLON block
+```python
+async def evaluate(
+    self,
+    node: Node,
+    scope: Scope | None = None,
+) -> object:
 ```
 
-Conceptually:
+or equivalent.
+
+If `scope` is omitted:
 
 ```text
-consume IF
-parse condition expression
-require COLON
-parse_block()
-construct IfStatement
+use interpreter.global_scope
 ```
 
-The existing:
+If a Scope is supplied:
+
+```text
+use that Scope for this evaluation call
+```
+
+Do not mutate `self.global_scope` merely because one call uses an explicit child Scope.
+
+---
+
+# TASK 030 does not evaluate production nodes
+
+This milestone deliberately does NOT yet implement actual semantics for:
+
+```text
+Program
+NumberLiteral
+StringLiteral
+BooleanLiteral
+NullLiteral
+Identifier
+UnaryExpression
+BinaryExpression
+AssignmentStatement
+ConstantDeclaration
+ExpressionStatement
+IfStatement
+CallExpression
+RangeExpression
+NullCoalesceExpression
+```
+
+Attempting to evaluate one of these before its semantics exists should fail explicitly.
+
+---
+
+# UnsupportedNodeError
+
+The default evaluator path should raise something like:
+
+```text
+UnsupportedNodeError
+```
+
+containing the unsupported node type.
+
+Do NOT return `None` silently for an unknown node.
+
+Silent fallback would make missing interpreter cases extremely difficult to diagnose.
+
+---
+
+# Future dispatch design
+
+Keep dispatch simple and extensible.
+
+An explicit `isinstance`-based dispatcher is acceptable.
+
+A small private dispatch method is acceptable.
+
+Do NOT introduce a huge visitor framework, metaclass registry, reflection-heavy decorator system, or generated dispatch architecture.
+
+The project explicitly favors incremental implementation.
+
+---
+
+# AST remains passive
+
+Do NOT add:
 
 ```python
-parse_block()
+node.evaluate(...)
+node.execute(...)
 ```
 
-expects the COLON to have already been consumed.
+to production AST nodes.
 
-Reuse that contract exactly.
-
----
-
-# Condition is a full Expression
-
-All currently supported expressions may syntactically be conditions.
-
-Examples:
-
-```ars
-if ready:
-```
-
-```ars
-if response.code = 200:
-```
-
-```ars
-if port in 1..65535:
-```
-
-```ars
-if ready and connected:
-```
-
-```ars
-if value ?? fallback:
-```
-
-Parser does not decide whether the resulting type is semantically valid as a condition.
-
----
-
-# COLON terminates the condition
-
-COLON is not an expression operator.
-
-Example:
-
-```ars
-if response.code = 200:
-```
-
-`parse_expression()` should naturally stop at COLON after building the equality expression.
-
-Then IF parsing requires COLON.
-
-Do not add a special expression mode solely for conditions.
-
----
-
-# Missing condition
-
-Source:
-
-```ars
-if:
-    value: 10
-```
-
-must fail because COLON cannot begin an expression.
-
-Do not synthesize:
+Evaluation belongs to:
 
 ```text
-true
-null
+Interpreter
 ```
 
-or any default condition.
+not AST.
+
+The AST must remain passive syntax data.
 
 ---
 
-# Missing COLON
+# No Parser dependency
 
-Source:
+Interpreter must not run Parser itself.
 
-```ars
-if ready
-    value: 10
-```
-
-must fail when parser expects COLON.
-
----
-
-# Empty IF block
-
-Existing Block semantics require at least one real Statement.
-
-Therefore:
-
-```ars
-if ready:
-    -- only comment
-```
-
-does not form a valid non-empty block under the current grammar.
-
-Do not change TASK 028 empty-block semantics.
-
----
-
-# parse_statement dispatch
-
-Extend the existing dispatcher.
-
-Conceptually:
-
-```text
-if current == IF:
-    parse IfStatement
-
-elif current == CONSTANT_IDENT:
-    parse ConstantDeclaration
-
-elif current == IDENT and peek == COLON:
-    parse AssignmentStatement
-
-else:
-    parse ExpressionStatement
-```
-
-Check `IF` before expression fallback.
-
-Do not add ELIF or ELSE as standalone statement branches.
-
----
-
-# ELIF grammar
-
-After the initial IF block closes, zero or more:
-
-```text
-ELIF expression COLON block
-```
-
-may follow.
-
-Example:
-
-```ars
-if a:
-    x: 1
-elif b:
-    x: 2
-elif c:
-    x: 3
-```
-
-must create:
-
-```text
-IfStatement
-├── condition = a
-├── then_block
-├── elif_clauses
-│   ├── ElifClause(b)
-│   └── ElifClause(c)
-└── else_block = None
-```
-
-Preserve exact source order.
-
----
-
-# ELSE grammar
-
-After all ELIF clauses, optionally parse:
-
-```text
-ELSE COLON block
-```
-
-Example:
-
-```ars
-if ready:
-    value: 1
-else:
-    value: 0
-```
-
-produces `else_block != None`.
-
----
-
-# Branch order
-
-Valid grammar:
-
-```text
-IF
-ELIF*
-ELSE?
-```
-
-Therefore these are structurally invalid:
-
-```text
-ELSE before ELIF
-ELIF after ELSE
-multiple ELSE
-```
-
-Do not accept them as part of the same IfStatement.
-
----
-
-# Standalone ELIF invalid
-
-Source:
-
-```ars
-elif ready:
-    value: 1
-```
-
-must fail through normal statement dispatch.
-
-Do not introduce recovery that searches backward for a preceding IF.
-
----
-
-# Standalone ELSE invalid
-
-Likewise:
-
-```ars
-else:
-    value: 1
-```
-
-must fail.
-
----
-
-# Important DEDENT behavior
-
-TASK 028's:
+Do NOT add:
 
 ```python
-parse_block()
+Interpreter.run_source(source)
 ```
 
-consumes its own closing DEDENT.
+in TASK 030.
 
-Therefore after parsing:
+It consumes already constructed AST nodes.
 
-```ars
-if ready:
-    value: 1
-elif failed:
+Future convenience APIs may compose Lexer/Parser/Interpreter elsewhere.
+
+---
+
+# No Lexer dependency
+
+Likewise Interpreter should not import Lexer merely to execute nodes.
+
+Keep layers separate.
+
+---
+
+# No Python AST
+
+Do not convert ARS AST into:
+
+```python
+ast.AST
 ```
 
-the initial IF block parser returns with:
+for execution.
+
+The Interpreter evaluates ARS-owned AST directly.
+
+---
+
+# No execution shortcuts
+
+Forbidden approaches include:
+
+```python
+eval(source)
+exec(source)
+compile(source, ...)
+```
+
+or generating Python source from ARS AST.
+
+No transpilation-to-Python shortcut.
+
+---
+
+# No Program execution yet
+
+Even though Program AST exists, TASK 030 does not yet loop through its statements.
+
+That begins in TASK 031 when actual core evaluation semantics are introduced.
+
+Calling:
+
+```python
+await interpreter.evaluate(program)
+```
+
+may currently raise UnsupportedNodeError.
+
+That is intentional.
+
+---
+
+# No literal evaluation yet
+
+Do NOT yet map:
 
 ```text
-current == ELIF
+NumberLiteral → int/float
+StringLiteral → str
+BooleanLiteral → bool
+NullLiteral → None
 ```
 
-This is exactly what the IF parser needs.
+TASK 031 owns this semantic layer.
 
-Do NOT require an extra NEWLINE between the closing DEDENT and ELIF.
-
----
-
-# Blank lines before ELIF
-
-The Lexer/Block parser may consume blank/comment NEWLINEs occurring before the significant dedent/ELIF transition according to the existing indentation contract.
-
-Do not inspect source indentation manually.
-
-After the initial Block is complete, IF parsing should simply check whether current is ELIF.
+TASK 030 only creates the infrastructure required to do it cleanly.
 
 ---
 
-# Parsing multiple ELIF clauses
+# No Identifier resolution through Interpreter yet
 
-Conceptually:
+Scope.get exists, but Interpreter must NOT yet implement:
 
 ```text
-while current == ELIF:
-    consume ELIF
-    parse condition
-    require COLON
-    parse Block
-    append ElifClause
+Identifier → scope.get(...)
 ```
 
-Use an immutable tuple in the resulting AST.
+That belongs to TASK 031 with the other core expression semantics.
+
+Tests of Scope lookup should test Scope directly.
 
 ---
 
-# ELSE after ELIF
-
-After the ELIF loop:
-
-```text
-if current == ELSE:
-    consume ELSE
-    require COLON
-    parse Block
-```
-
-Only one ELSE may be consumed.
-
----
-
-# No `else if`
-
-Do not invent:
-
-```ars
-else if condition:
-```
-
-as an alternative spelling.
-
-ARS has the explicit:
-
-```text
-elif
-```
-
-token.
-
----
-
-# No condition on ELSE
-
-This is invalid:
-
-```ars
-else ready:
-    ...
-```
-
-After ELSE the parser requires COLON.
-
----
-
-# Compound statement boundary — IMPORTANT
-
-Existing simple statements use post-statement boundary validation:
-
-```text
-NEWLINE
-DEDENT
-EOF
-```
-
-A compound statement ending in a Block behaves differently.
-
-Consider:
-
-```ars
-if ready:
-    a: 1
-next: 2
-```
-
-The token shape around the end is conceptually:
-
-```text
-...
-NUMBER(1)
-NEWLINE
-DEDENT
-IDENT("next")
-COLON
-...
-```
-
-`parse_block()` consumes the DEDENT.
-
-Therefore after the entire IfStatement is complete:
-
-```text
-current == IDENT("next")
-```
-
-There is no remaining NEWLINE token required between the compound statement and the next top-level Statement.
-
-This is valid.
-
----
-
-# Self-delimiting compound statements
-
-Treat IfStatement as structurally self-delimiting.
-
-Do NOT require the generic simple-statement boundary check after parsing a complete IfStatement.
-
-The Block's indentation structure already established the statement boundary.
-
-This may require a small refactor of `parse_statement()` so that:
-
-```text
-simple statement
-    → parse
-    → validate NEWLINE / DEDENT / EOF
-
-compound IF statement
-    → parse complete block structure
-    → return directly
-```
-
-Keep this refactor narrow.
-
-Do not remove simple-statement boundary protection.
-
----
-
-# Why simple boundary validation must remain
-
-These must still fail:
-
-```ars
-value: 10 20
-```
-
-```ars
-print("x") value
-```
-
-```ars
-values[0]
-```
-
-Do not weaken the existing boundary checks merely to support IF.
-
----
-
-# parse_program interaction
-
-`parse_program()` currently:
-
-1. skips top-level NEWLINE separators;
-2. repeatedly calls parse_statement().
-
-After a self-delimiting IfStatement, current may already point directly at the next top-level statement.
-
-That is valid.
-
-`parse_program()` should naturally continue its loop.
-
-Do not artificially require/inject NEWLINE.
-
----
-
-# IF followed by ordinary statement
-
-Critical integration:
-
-```ars
-if ready:
-    value: 1
-next: 2
-```
-
-Program must contain:
-
-```text
-IfStatement
-AssignmentStatement("next")
-```
-
----
-
-# IF at EOF
-
-This must work:
-
-```ars
-if ready:
-    value: 1
-```
-
-with or without final physical newline.
-
-After parsing the Block:
-
-```text
-current == EOF
-```
-
----
-
-# IF followed by blank lines
-
-Example:
-
-```ars
-if ready:
-    value: 1
-
-
-next: 2
-```
-
-must parse normally according to the existing Lexer/Block/Program NEWLINE ownership.
-
-Do not add source-text inspection.
-
----
-
-# Nested IF
-
-Because:
-
-```text
-parse_block()
-    uses parse_statement()
-```
-
-and:
-
-```text
-parse_statement()
-    now recognizes IF
-```
-
-nested IF should work naturally.
-
-Example:
-
-```ars
-if outer:
-    if inner:
-        value: 1
-    result: 2
-```
-
-Expected outer Block:
-
-```text
-Block
-├── IfStatement
-└── AssignmentStatement("result")
-```
-
-Do not implement nested IF through a special parser path.
-
----
-
-# Nested IF with ELSE
-
-Example:
-
-```ars
-if outer:
-    if inner:
-        value: 1
-    else:
-        value: 2
-```
-
-The ELSE belongs to the nearest structurally matching inner IF.
-
-The token/DEDENT structure plus recursive parsing should establish this naturally.
-
-Do not create manual "dangling else" heuristics based on source indentation text.
-
----
-
-# Outer ELSE after nested IF
-
-Example:
-
-```ars
-if outer:
-    if inner:
-        value: 1
-else:
-    value: 2
-```
-
-The final ELSE belongs to outer IF because Lexer DEDENT structure closes the inner and then outer body appropriately.
-
-Trust tokens and recursive Block parsing.
-
----
-
-# ELIF conditions are full expressions
-
-Support:
-
-```ars
-elif response.code >= 500 and response.code < 600:
-```
-
-using the existing expression parser.
-
-No special comparison parser is needed.
-
----
-
-# ELSE block full statement grammar
-
-The else body may contain:
-
-```text
-assignments
-constant declarations
-expression statements
-nested IF statements
-```
-
-after this task.
-
-No semantic restrictions in Parser.
-
----
-
-# Constants inside IF
-
-Syntactically:
-
-```ars
-if ready:
-    #limit: 10
-    value: limit
-```
-
-may parse.
-
-Do not decide constant scope semantics.
-
----
-
-# Expression statements inside IF
-
-Example:
-
-```ars
-if ready:
-    print("ready")
-    target.ping()
-```
-
-must parse.
-
----
-
-# No truthiness rules
-
-Parser does not define whether these are valid conditions:
-
-```ars
-if 10:
-```
-
-```ars
-if "hello":
-```
-
-```ars
-if 1..10:
-```
-
-They may be syntactically valid Expressions.
-
-Validator/interpreter semantics come later.
-
----
-
-# No WARN semantics yet
-
-ARS eventually has special WARN behavior.
-
-TASK 029 does NOT decide how:
-
-```text
-WARN
-```
-
-behaves in an IF condition.
-
-Do not add runtime condition logic.
-
----
-
-# No `except`
-
-Do not confuse conditional `else` with future:
-
-```text
-except
-```
-
-semantics.
-
-EXCEPT remains unsupported.
-
----
-
-# No `when`
-
-Function guards such as:
-
-```ars
-func inspect(target)
-    when target.ping():
-```
-
-remain future grammar.
-
-Do not introduce WHEN handling.
-
----
-
-# No ternary expression
-
-Do not add expression syntax resembling:
-
-```text
-a if condition else b
-```
-
-IF remains a Statement keyword.
-
----
-
-# No one-line IF
+# No assignment execution yet
 
 Do not implement:
 
-```ars
-if ready: print("yes")
+```text
+AssignmentStatement → Scope.define/rebind
 ```
 
-Existing Block grammar requires NEWLINE + INDENT.
+in this milestone.
+
+This is especially important because the exact declaration/reassignment policy needs to be taken from the authoritative ARS 0.0.1 specification during TASK 031.
 
 ---
 
-# Multiple ELSE
+# No constant declaration execution yet
 
-Source conceptually:
+Do not evaluate ConstantDeclaration.
 
-```ars
-if a:
-    x: 1
-else:
-    x: 2
-else:
-    x: 3
-```
-
-The first IF statement ends after its ELSE block.
-
-The second ELSE then appears as an invalid standalone statement.
-
-Whole Program parsing must fail.
-
-Do not silently attach both.
-
----
-
-# ELIF after ELSE
-
-Likewise:
-
-```ars
-if a:
-    x: 1
-else:
-    x: 2
-elif b:
-    x: 3
-```
-
-must fail when standalone ELIF is encountered after the completed IfStatement.
-
----
-
-# Missing ELIF condition
-
-```ars
-if a:
-    x: 1
-elif:
-    x: 2
-```
-
-must fail at COLON when condition expression is required.
-
----
-
-# Missing ELIF COLON
-
-```ars
-if a:
-    x: 1
-elif b
-    x: 2
-```
-
-must fail while requiring COLON.
-
----
-
-# Missing ELSE COLON
-
-```ars
-if a:
-    x: 1
-else
-    x: 2
-```
-
-must fail.
-
----
-
-# Missing branch indentation
-
-Example:
-
-```ars
-if ready:
-value: 1
-```
-
-must continue to fail through existing parse_block behavior.
-
-Same for ELIF/ELSE bodies.
-
----
-
-# Comment/blank lines after branch header
-
-Existing parse_block supports:
-
-```ars
-if ready:
-    -- comment
-
-    value: 1
-```
-
-and additional blank NEWLINEs before INDENT/significant body according to TASK 028 rules.
-
-Do not reimplement this in IF parsing.
-
----
-
-# AST example
-
-Source:
-
-```ars
-if code = 200:
-    status: "ok"
-elif code >= 500:
-    status: "error"
-else:
-    status: "other"
-```
-
-Conceptually:
+Scope only gains the mechanism:
 
 ```text
-IfStatement
-├── condition
-│   └── EQUAL(code, 200)
-├── then_block
-│   └── AssignmentStatement(status, "ok")
-├── elif_clauses
-│   └── ElifClause
-│       ├── condition
-│       │   └── GTE(code, 500)
-│       └── body
-│           └── AssignmentStatement(status, "error")
-└── else_block
-    └── AssignmentStatement(status, "other")
+constant metadata
+constant rebind rejection
 ```
+
+---
+
+# No child scopes automatically created yet
+
+TASK 030 provides:
+
+```text
+Scope.child()
+```
+
+but Interpreter does not yet decide:
+
+```text
+Program → child scope?
+Block → child scope?
+If branch → child scope?
+Function → child scope?
+```
+
+Do not attach scope creation to Block evaluation because Block is not evaluated yet.
+
+---
+
+# Scope semantics versus language semantics
+
+Keep this distinction explicit:
+
+```text
+Scope mechanism:
+    define local binding
+    resolve lexical binding
+    rebind existing mutable binding
+    reject constant rebind
+
+Language policy:
+    what `name: expr` means
+    when new scopes are created
+    whether shadowing is allowed
+    constant declaration visibility
+```
+
+TASK 030 implements the first category only.
+
+TASK 031 and later tasks implement the second category according to the specification.
+
+---
+
+# No concurrency yet
+
+Although evaluate is async, do NOT introduce:
+
+```text
+asyncio.gather
+TaskGroup
+semaphores
+concurrency limits
+```
+
+during TASK 030.
+
+Early execution semantics remain sequential.
+
+Concurrency belongs to later language/runtime milestones.
+
+---
+
+# No WARN yet
+
+Do NOT create the full ARS WARN model in this task.
+
+WARN remains a later runtime milestone.
+
+Do not turn ScopeError or InterpreterError into WARN values yet.
+
+These are implementation/runtime failures for the current foundation.
+
+---
+
+# No Python exceptions as ARS values
+
+Likewise do not catch every Python exception and convert it to some provisional ARS value.
+
+That policy belongs to the WARN/resilience milestone.
+
+---
+
+# Runtime package exports
+
+If the project uses:
+
+```text
+ars/runtime/__init__.py
+```
+
+for public runtime infrastructure exports, expose only the focused types needed here.
+
+For example:
+
+```text
+Binding
+Scope
+ScopeError
+...
+```
+
+Do not create a huge public runtime facade prematurely.
 
 ---
 
@@ -1223,411 +1112,391 @@ IfStatement
 Add focused tests, preferably:
 
 ```text
-tests/ast/test_if_statement.py
-tests/parser/test_if_statements.py
+tests/runtime/test_scope.py
+tests/interpreter/test_interpreter_foundation.py
 ```
 
-or equivalent existing organization.
+Follow existing test folder conventions if they differ.
 
-Do not remove existing Program/Block tests.
+Do not delete parser tests.
 
 ---
 
-# AST test — hierarchy
+# Scope test — fresh scope
+
+Verify:
+
+```python
+scope = Scope()
+```
+
+has:
+
+```text
+parent is None
+```
+
+and no bindings.
+
+---
+
+# Scope test — define and get
+
+Mechanically:
+
+```python
+scope.define("value", 10)
+```
+
+then:
+
+```python
+scope.get("value") == 10
+```
+
+---
+
+# Scope test — exact names
+
+Names remain case-sensitive:
+
+```text
+value
+Value
+VALUE
+```
+
+can be separate runtime names mechanically.
+
+Do not normalize case.
+
+---
+
+# Scope test — local duplicate
+
+```python
+scope.define("value", 1)
+scope.define("value", 2)
+```
+
+must raise DuplicateBindingError or equivalent.
+
+---
+
+# Scope test — child
+
+Verify:
+
+```python
+child = parent.child()
+```
+
+uses:
+
+```text
+child.parent is parent
+```
+
+---
+
+# Scope test — parent lookup
+
+```text
+parent defines "value"
+child.get("value")
+```
+
+must resolve the parent's binding.
+
+---
+
+# Scope test — nearest wins
+
+Example:
+
+```text
+root:
+    value = 1
+
+child:
+    value = 2
+
+grandchild:
+    lookup value
+```
+
+must resolve:
+
+```text
+2
+```
+
+from child.
+
+---
+
+# Scope test — undefined name
+
+Lookup of an unknown name must raise focused UndefinedNameError.
+
+Do not return None.
+
+---
+
+# Scope test — constant metadata
+
+Define:
+
+```python
+scope.define("limit", 10, constant=True)
+```
+
+and verify the resolved Binding is marked constant.
+
+---
+
+# Scope test — rebind mutable
+
+```python
+scope.define("value", 1)
+scope.rebind("value", 2)
+```
+
+must make lookup return 2.
+
+---
+
+# Scope test — rebind parent
+
+```text
+parent defines mutable "value"
+child.rebind("value", 2)
+```
+
+must update the nearest parent binding.
+
+---
+
+# Scope test — nearest rebind
+
+If both child and parent define `value`, a grandchild rebind should modify the nearest lexical binding only.
+
+---
+
+# Scope test — constant rebind
+
+```python
+scope.define("limit", 10, constant=True)
+scope.rebind("limit", 20)
+```
+
+must raise ConstantReassignmentError or equivalent.
+
+Original value remains intact.
+
+---
+
+# Scope test — parent constant rebind
+
+A child attempting to rebind a constant inherited from its parent must also fail.
+
+---
+
+# Scope test — undefined rebind
+
+Rebinding an unresolved name must raise UndefinedNameError.
+
+Do not implicitly define.
+
+---
+
+# Scope test — local shadowing mechanism
+
+Mechanically:
+
+```python
+parent.define("value", 1)
+child.define("value", 2)
+```
+
+must be possible because the duplicate check is local.
 
 Verify:
 
 ```text
-IfStatement
+parent.get("value") == 1
+child.get("value") == 2
 ```
 
-is:
+Do NOT claim this test defines the final ARS validator policy on shadowing.
+
+It tests the lexical-scope mechanism only.
+
+---
+
+# Scope test — independent instances
+
+Bindings in:
+
+```python
+Scope()
+```
+
+must not leak into another:
+
+```python
+Scope()
+```
+
+---
+
+# Binding test — value object
+
+Verify Binding:
 
 ```text
-Statement
-Node
+value
+constant
 ```
 
-and not Expression.
+fields and existing immutability convention.
 
-Verify:
+---
+
+# Interpreter test — fresh global scope
+
+```python
+interpreter = Interpreter()
+```
+
+must have a root Scope.
+
+---
+
+# Interpreter test — isolated globals
+
+Create:
+
+```python
+first = Interpreter()
+second = Interpreter()
+```
+
+Their global scopes must be different objects.
+
+Bindings added to one do not appear in the other.
+
+---
+
+# Interpreter test — injected global scope
+
+If constructor injection is implemented:
+
+```python
+scope = Scope()
+interpreter = Interpreter(global_scope=scope)
+```
+
+verify identity.
+
+---
+
+# Interpreter test — evaluate is asynchronous
+
+Test through normal pytest async support:
+
+```python
+await interpreter.evaluate(node)
+```
+
+Do not test implementation details such as private coroutine flags if awaiting behavior is enough.
+
+---
+
+# Interpreter test — unsupported node
+
+Construct an existing AST node whose semantics is deliberately not implemented yet, for example:
 
 ```text
-ElifClause
+NumberLiteral
 ```
 
-is Node but not Statement.
+and verify:
 
----
+```python
+await interpreter.evaluate(node)
+```
 
-# AST test — fields
-
-Test IfStatement:
+raises:
 
 ```text
-condition
-then_block
-elif_clauses
-else_block
+UnsupportedNodeError
 ```
 
-Test ElifClause:
+or equivalent.
+
+This explicitly proves TASK 030 did not accidentally implement TASK 031.
+
+---
+
+# Interpreter test — unsupported error identifies node type
+
+The error should expose or clearly mention the unsupported production AST class, such as:
 
 ```text
-condition
-body
+NumberLiteral
 ```
 
----
-
-# AST test — tuples
-
-`elif_clauses` must be immutable ordered tuple.
+No raw KeyError/AttributeError should leak.
 
 ---
 
-# AST test — equality / immutability
+# Interpreter test — explicit scope accepted
 
-Preserve existing AST value behavior.
+Create a child Scope and call:
 
----
-
-# Parser test — basic IF
-
-```ars
-if ready:
-    value: 1
+```python
+await interpreter.evaluate(node, scope=child)
 ```
 
-must produce IfStatement.
+It should still reach the unsupported-node path cleanly without replacing the Interpreter's global Scope.
 
 ---
 
-# Parser test — complex condition
+# Parser/interpreter separation test
 
-```ars
-if response.code = 200 and ready:
-    value: 1
-```
+Do NOT add tests requiring Interpreter to accept source strings.
 
-verify existing expression precedence in condition.
+Interpreter input is AST.
 
 ---
 
-# Parser test — IF ELSE
+# No eval/exec regression
 
-```ars
-if ready:
-    value: 1
-else:
-    value: 0
-```
+A static/simple source inspection test is optional if the repository already uses this style.
 
----
+Do not create brittle tests merely to grep Python source.
 
-# Parser test — IF ELIF
-
-```ars
-if a:
-    value: 1
-elif b:
-    value: 2
-```
+Architecture review plus focused behavior is sufficient.
 
 ---
 
-# Parser test — multiple ELIF
+# Existing regression
 
-```ars
-if a:
-    value: 1
-elif b:
-    value: 2
-elif c:
-    value: 3
-```
-
-Verify source order.
-
----
-
-# Parser test — complete chain
-
-```ars
-if code = 200:
-    status: "healthy"
-elif code >= 500:
-    status: "critical"
-else:
-    status: "unknown"
-```
-
-Verify exact AST shape.
-
----
-
-# Parser test — statements inside body
-
-Use:
-
-```ars
-if ready:
-    #limit: 10
-    result: target.ping()
-    print(result)
-```
-
-Verify Block contains existing statement types.
-
----
-
-# Parser test — nested IF
-
-```ars
-if outer:
-    if inner:
-        value: 1
-    result: 2
-```
-
-must parse naturally.
-
----
-
-# Parser test — nested ELSE binds structurally
-
-Test at least:
-
-```ars
-if outer:
-    if inner:
-        value: 1
-    else:
-        value: 2
-```
-
-Verify ELSE belongs to inner IfStatement.
-
----
-
-# Parser test — outer ELSE
-
-```ars
-if outer:
-    if inner:
-        value: 1
-else:
-    value: 2
-```
-
-Verify ELSE belongs to outer IfStatement.
-
----
-
-# Parser test — IF followed directly by top-level statement
-
-Critical:
-
-```ars
-if ready:
-    value: 1
-next: 2
-```
-
-Program must contain two statements.
-
-Do not require a leftover NEWLINE after the closing Block DEDENT.
-
----
-
-# Parser test — IF followed by expression statement
-
-```ars
-if ready:
-    value: 1
-print("done")
-```
-
-Program contains IfStatement then ExpressionStatement.
-
----
-
-# Parser test — IF at EOF
-
-With no final physical newline:
-
-```ars
-if ready:
-    value: 1
-```
-
-must parse successfully.
-
----
-
-# Parser test — missing condition
-
-```ars
-if:
-    value: 1
-```
-
-must raise ParserError.
-
----
-
-# Parser test — missing IF COLON
-
-```ars
-if ready
-    value: 1
-```
-
-must fail.
-
----
-
-# Parser test — missing ELIF condition
-
-Must fail.
-
----
-
-# Parser test — missing ELIF COLON
-
-Must fail.
-
----
-
-# Parser test — missing ELSE COLON
-
-Must fail.
-
----
-
-# Parser test — standalone ELIF
-
-```ars
-elif ready:
-    value: 1
-```
-
-must fail.
-
----
-
-# Parser test — standalone ELSE
-
-```ars
-else:
-    value: 1
-```
-
-must fail.
-
----
-
-# Parser test — multiple ELSE
-
-Whole Program must fail.
-
----
-
-# Parser test — ELIF after ELSE
-
-Whole Program must fail.
-
----
-
-# Parser test — simple boundary regression
-
-These must STILL fail:
-
-```ars
-value: 10 20
-```
-
-```ars
-print("x") value
-```
-
-Do not weaken simple-statement boundary validation.
-
----
-
-# Parser test — unsupported indexing regression
-
-```ars
-values[0]
-```
-
-must remain invalid as a complete Statement.
-
----
-
-# Program integration
-
-Use a realistic source:
-
-```ars
-#healthy_code: 200
-#critical_code: 500
-
-status: response.code
-
-if status = healthy_code:
-    message: "healthy"
-    print(message)
-elif status >= critical_code:
-    message: "critical"
-    print(message)
-else:
-    message: "unknown"
-    print(message)
-
-finished: true
-```
-
-Verify complete Program statement order:
+Run all existing:
 
 ```text
-ConstantDeclaration
-ConstantDeclaration
-AssignmentStatement
-IfStatement
-AssignmentStatement
+lexer
+AST
+parser
+Program
+Block
+IF
 ```
 
-No execution occurs.
+tests.
 
----
-
-# Lexer → Parser integration
-
-Use real Lexer for all principal IF/ELIF/ELSE tests.
-
-Do not manually fake indentation when real source gives a cleaner integration test.
-
----
-
-# Existing Block regression
-
-All TASK 028 tests must stay green.
-
-Especially:
-
-```text
-parse_block consumes exactly one DEDENT
-parse_statement accepts DEDENT as boundary
-```
-
-Do not change these semantics.
-
----
-
-# Existing Program regression
-
-Programs containing no IF must remain unchanged.
+TASK 030 must not modify parser semantics.
 
 ---
 
@@ -1639,7 +1508,7 @@ Run:
 python -m pytest
 ```
 
-All lexer, AST, expression, statement, Program, and Block tests must remain green.
+All tests must remain green.
 
 ---
 
@@ -1647,24 +1516,34 @@ All lexer, AST, expression, statement, Program, and Block tests must remain gree
 
 Do NOT implement:
 
-- conditional execution;
-- truthiness;
-- WARN condition semantics;
-- interpreter;
-- scopes;
-- validator;
-- FunctionDeclaration;
-- ReturnStatement;
-- ForStatement;
-- LoopStatement;
-- BreakStatement;
-- ContinueStatement;
-- Collect;
-- Except;
-- When;
-- ternary expressions;
-- one-line IF syntax;
-- parser recovery.
+- Program execution;
+- Block execution;
+- If execution;
+- literal evaluation;
+- Identifier evaluation;
+- unary evaluation;
+- arithmetic evaluation;
+- comparison evaluation;
+- logical evaluation;
+- range evaluation;
+- null coalescing evaluation;
+- AssignmentStatement execution;
+- ConstantDeclaration execution;
+- ExpressionStatement execution;
+- CallExpression execution;
+- built-in print;
+- function declarations;
+- return;
+- for;
+- loop;
+- collect;
+- except;
+- WARN;
+- runtime networking;
+- files;
+- subprocess;
+- HTTP;
+- concurrency.
 
 Do not implement the next milestone.
 
@@ -1674,26 +1553,30 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. IfStatement exists.
-2. ElifClause exists.
-3. IF parses with full Expression condition.
-4. IF requires COLON.
-5. IF body uses existing Block parser.
-6. zero or more ELIF clauses parse.
-7. optional ELSE parses.
-8. ELIF order is preserved.
-9. ELSE contains Block only.
-10. nested IF works through normal parse_statement recursion.
-11. standalone ELIF/ELSE fail.
-12. multiple ELSE / ELIF-after-ELSE fail at Program level.
-13. compound IfStatement is treated as structurally self-delimiting.
-14. an IF followed directly by another top-level statement parses correctly after DEDENT consumption.
-15. simple-statement NEWLINE/DEDENT/EOF boundary validation remains intact.
-16. no condition evaluation occurs.
-17. no new runtime/scope behavior exists.
-18. functions/loops/except/when remain unsupported.
-19. full project test suite passes.
-20. no next milestone was implemented.
+1. Scope exists.
+2. Scope supports an optional lexical parent.
+3. Scope supports local definitions.
+4. Scope supports lexical lookup.
+5. nearest binding wins.
+6. undefined lookup raises focused error.
+7. duplicate local definition raises focused error.
+8. bindings retain constant metadata.
+9. mutable existing bindings can be rebound mechanically.
+10. constant rebinding is rejected.
+11. undefined rebinding is rejected.
+12. child Scope creation works.
+13. Scope instances are isolated.
+14. Interpreter exists.
+15. Interpreter owns a fresh global Scope by default.
+16. Interpreter can accept an injected global Scope if implemented.
+17. `Interpreter.evaluate(...)` is async.
+18. unsupported production AST nodes fail explicitly.
+19. AST remains passive.
+20. Interpreter does not parse source.
+21. no Python eval/exec/compile execution shortcut exists.
+22. no expression/statement semantics from TASK 031 were implemented.
+23. full project test suite passes.
+24. no next milestone was implemented.
 
 ---
 
@@ -1703,7 +1586,7 @@ Report:
 
 ## Implemented
 
-Exact IfStatement / ElifClause parser and AST functionality.
+Exact Scope / Binding / Interpreter foundation.
 
 ## Files changed
 
@@ -1713,63 +1596,76 @@ Exact files changed.
 
 Exact command and result.
 
-## AST design
+## Scope model
 
-Confirm:
+Describe:
 
 ```text
-IfStatement
-├── condition
-├── then_block
-├── elif_clauses
-└── else_block
+Scope
+├── local bindings
+└── parent
 ```
 
-and ElifClause is a structural Node, not standalone Statement.
+and nearest lexical lookup.
 
-## Block reuse
+## Binding model
 
-Confirm all branch bodies use the existing parse_block() implementation.
+Confirm constant metadata exists but AST constant declaration execution is not implemented yet.
 
-## Compound statement boundary
+## Interpreter API
 
-Explain how IF is self-delimiting after its closing Block DEDENT while simple statement boundary validation remains unchanged.
+Confirm the public evaluation path is async from day one.
 
-## Nesting
+## Unsupported semantics
 
-Confirm nested IF/ELSE works through normal recursive parse_statement()/parse_block() behavior.
+Confirm NumberLiteral/Program/etc. still raise UnsupportedNodeError because evaluation begins in TASK 031.
 
-## Semantics boundary
+## Architecture
 
-Confirm Parser does NOT implement condition evaluation, truthiness, WARN handling, or execution.
+Confirm no:
+
+```text
+eval
+exec
+compile
+Python AST transpilation
+AST execute/evaluate methods
+```
+
+were introduced.
 
 ## Ambiguities
 
-Report any ARS 0.0.1 ambiguity/conflict regarding:
+Report any ARS 0.0.1 ambiguity involving:
 
-- ELIF representation;
-- empty branch blocks;
-- condition type requirements;
-- branch separation/newline behavior.
+- assignment declaration vs reassignment semantics;
+- lexical shadowing;
+- which constructs create scopes;
+- constant scope/redeclaration behavior.
+
+Do not invent language policy in the Scope mechanism.
 
 ## Current pipeline
 
 ```text
 SOURCE → LEXER → TOKENS ✅
-EXPRESSIONS ✅
-SIMPLE STATEMENTS ✅
-PROGRAM ✅
-BLOCKS ✅
-IF / ELIF / ELSE ✅
+PARSER → AST ✅
 
-INTERPRETER ❌
-FUNCTIONS ❌
-LOOPS ❌
-WARN / EXCEPT ❌
+INTERPRETER FOUNDATION
+├── async evaluator ✅
+├── lexical Scope ✅
+├── Binding ✅
+├── constant metadata ✅
+└── actual AST evaluation ❌
+
+CORE EVALUATION ❌
+CALLS / PRINT ❌
+IF EXECUTION ❌
+WARN ❌
 ```
 
 ## Next milestone
 
-`Interpreter: foundation and scopes`
+`Interpreter: core expression, assignment, constant and Program evaluation`
 
 Do not implement it.
