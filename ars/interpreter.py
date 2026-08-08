@@ -1,10 +1,13 @@
 """Asynchronous evaluation of the implemented ARS 0.0.1 core."""
 
+from collections.abc import Callable
+
 from ars.ast import (
     AssignmentStatement,
     BinaryExpression,
     BinaryOperator,
     BooleanLiteral,
+    CallExpression,
     ConstantDeclaration,
     DurationLiteral,
     ExpressionStatement,
@@ -20,8 +23,14 @@ from ars.ast import (
     UnaryExpression,
     UnaryOperator,
 )
+from ars.runtime.callables import BuiltinFunction, RuntimeCallable
 from ars.runtime.scope import Scope, UndefinedNameError
-from ars.runtime.values import DurationValue, PercentageValue, RangeValue
+from ars.runtime.values import (
+    DurationValue,
+    PercentageValue,
+    RangeValue,
+    format_runtime_value,
+)
 
 
 class InterpreterError(RuntimeError):
@@ -72,11 +81,33 @@ class UnsupportedOperatorError(EvaluationError):
         super().__init__(f"Unsupported runtime operator: {operator.value!r}")
 
 
+class NotCallableError(EvaluationError):
+    """Raised when call syntax targets a non-ARS-callable runtime value."""
+
+    def __init__(self, value: object) -> None:
+        self.value_type = type(value)
+        super().__init__(
+            f"ARS runtime value is not callable: {self.value_type.__name__}"
+        )
+
+
 class Interpreter:
     """Own a global scope and asynchronously evaluate supported ARS AST."""
 
-    def __init__(self, global_scope: Scope | None = None) -> None:
+    def __init__(
+        self,
+        global_scope: Scope | None = None,
+        *,
+        output: Callable[[str], None] | None = None,
+    ) -> None:
         self.global_scope = Scope() if global_scope is None else global_scope
+        self._output = print if output is None else output
+        self._builtins: dict[str, RuntimeCallable] = {
+            "print": BuiltinFunction(
+                name="print",
+                implementation=self._builtin_print,
+            )
+        }
 
     async def evaluate(
         self,
@@ -107,7 +138,7 @@ class Interpreter:
         if isinstance(node, PercentageLiteral):
             return PercentageValue(node.value)
         if isinstance(node, Identifier):
-            return scope.get(node.name)
+            return self._resolve_identifier(node.name, scope)
 
         if isinstance(node, UnaryExpression):
             return await self._evaluate_unary(node, scope)
@@ -117,6 +148,8 @@ class Interpreter:
             return await self._evaluate_null_coalesce(node, scope)
         if isinstance(node, RangeExpression):
             return await self._evaluate_range(node, scope)
+        if isinstance(node, CallExpression):
+            return await self._evaluate_call(node, scope)
 
         if isinstance(node, AssignmentStatement):
             return await self._evaluate_assignment(node, scope)
@@ -126,6 +159,14 @@ class Interpreter:
             return await self._evaluate(node.expression, scope)
 
         raise UnsupportedNodeError(node)
+
+    def _resolve_identifier(self, name: str, scope: Scope) -> object:
+        try:
+            return scope.get(name)
+        except UndefinedNameError:
+            if name in self._builtins:
+                return self._builtins[name]
+            raise
 
     async def _evaluate_program(self, node: Program, scope: Scope) -> object:
         result: object = None
@@ -254,6 +295,25 @@ class Interpreter:
             else await self._evaluate(node.step, scope)
         )
         return RangeValue(start=start, end=end, step=step)
+
+    async def _evaluate_call(
+        self,
+        node: CallExpression,
+        scope: Scope,
+    ) -> object:
+        callee = await self._evaluate(node.callee, scope)
+        evaluated_arguments: list[object] = []
+        for argument in node.arguments:
+            evaluated_arguments.append(await self._evaluate(argument, scope))
+        arguments = tuple(evaluated_arguments)
+        if not isinstance(callee, RuntimeCallable):
+            raise NotCallableError(callee)
+        return await callee.invoke(arguments)
+
+    async def _builtin_print(self, arguments: tuple[object, ...]) -> object:
+        line = " ".join(format_runtime_value(value) for value in arguments)
+        self._output(line)
+        return None
 
     def _evaluate_arithmetic(
         self,

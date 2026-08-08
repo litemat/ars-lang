@@ -2,7 +2,13 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from ars.runtime.values import DurationValue, PercentageValue, RangeValue
+from ars.runtime.values import (
+    DurationValue,
+    PercentageValue,
+    RangeValue,
+    RuntimeFormattingError,
+    format_runtime_value,
+)
 
 
 @pytest.mark.parametrize(
@@ -51,3 +57,40 @@ def test_runtime_values_have_structural_equality() -> None:
     assert DurationValue("3s") != DurationValue("5s")
     assert PercentageValue("80%") == PercentageValue("80%")
     assert RangeValue(1, 10, 2) == RangeValue(1, 10, 2)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, "null"),
+        (False, "false"),
+        (True, "true"),
+        (10, "10"),
+        (3.5, "3.5"),
+        ("hello", "hello"),
+        (DurationValue("3s"), "3s"),
+        (PercentageValue("92.5%"), "92.5%"),
+        (RangeValue(1, 10), "1..10"),
+        (RangeValue(1, 10, 2), "1..10 by 2"),
+        (
+            RangeValue(DurationValue("1s"), DurationValue("3s"), None),
+            "1s..3s",
+        ),
+    ],
+)
+def test_runtime_value_formatting_uses_ars_spellings(
+    value: object,
+    expected: str,
+) -> None:
+    assert format_runtime_value(value) == expected
+
+
+def test_unknown_runtime_value_formatting_is_focused_and_stable() -> None:
+    value = object()
+
+    with pytest.raises(RuntimeFormattingError) as raised:
+        format_runtime_value(value)
+
+    assert raised.value.value_type is object
+    assert "object" in str(raised.value)
+    assert "0x" not in str(raised.value)

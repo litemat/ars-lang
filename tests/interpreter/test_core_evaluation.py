@@ -396,16 +396,16 @@ def test_expression_statement_returns_expression_result() -> None:
     assert evaluate_source("1 + 2") == 3
 
 
-def test_program_stops_at_unsupported_call_without_skipping_it() -> None:
+def test_program_stops_at_unsupported_member_call_without_skipping_it() -> None:
     interpreter = Interpreter()
 
     with pytest.raises(UnsupportedNodeError) as raised:
         evaluate_source(
-            'value: 1\nprint("hello")\nafter: 2',
+            "value: 1\ntarget.ping()\nafter: 2",
             interpreter=interpreter,
         )
 
-    assert raised.value.node_type.__name__ == "CallExpression"
+    assert raised.value.node_type.__name__ == "MemberExpression"
     assert interpreter.global_scope.get("value") == 1
     with pytest.raises(UndefinedNameError):
         interpreter.global_scope.get("after")

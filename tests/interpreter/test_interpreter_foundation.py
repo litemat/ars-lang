@@ -4,7 +4,6 @@ import pytest
 
 from ars.ast import (
     Block,
-    CallExpression,
     Identifier,
     IfStatement,
     MemberExpression,
@@ -14,13 +13,8 @@ from ars.interpreter import Interpreter, InterpreterError, UnsupportedNodeError
 from ars.runtime.scope import Scope, UndefinedNameError
 
 
-def unsupported_call() -> CallExpression:
-    return CallExpression(
-        line=1,
-        column=1,
-        callee=Identifier(line=1, column=1, name="print"),
-        arguments=(),
-    )
+def unsupported_block() -> Block:
+    return Block(line=1, column=1, statements=())
 
 
 def test_interpreter_has_fresh_root_global_scope() -> None:
@@ -51,7 +45,7 @@ def test_interpreter_uses_injected_global_scope_by_identity() -> None:
 def test_evaluate_is_awaitable_and_rejects_unsupported_node() -> None:
     async def evaluate() -> None:
         with pytest.raises(UnsupportedNodeError):
-            await Interpreter().evaluate(unsupported_call())
+            await Interpreter().evaluate(unsupported_block())
 
     asyncio.run(evaluate())
 
@@ -59,14 +53,13 @@ def test_evaluate_is_awaitable_and_rejects_unsupported_node() -> None:
 @pytest.mark.parametrize(
     "node",
     [
-        unsupported_call(),
         MemberExpression(
             line=1,
             column=1,
             object=Identifier(line=1, column=1, name="response"),
             member="code",
         ),
-        Block(line=1, column=1, statements=()),
+        unsupported_block(),
         IfStatement(
             line=1,
             column=1,
@@ -86,14 +79,14 @@ def test_production_ast_semantics_remain_unsupported(node: Node) -> None:
 def test_unsupported_error_identifies_ast_class() -> None:
     async def evaluate() -> UnsupportedNodeError:
         with pytest.raises(UnsupportedNodeError) as raised:
-            await Interpreter().evaluate(unsupported_call())
+            await Interpreter().evaluate(unsupported_block())
         return raised.value
 
     error = asyncio.run(evaluate())
 
     assert isinstance(error, InterpreterError)
-    assert error.node_type is CallExpression
-    assert "CallExpression" in str(error)
+    assert error.node_type is Block
+    assert "Block" in str(error)
 
 
 def test_explicit_scope_does_not_replace_global_scope() -> None:
@@ -103,7 +96,7 @@ def test_explicit_scope_does_not_replace_global_scope() -> None:
 
     async def evaluate() -> None:
         with pytest.raises(UnsupportedNodeError):
-            await interpreter.evaluate(unsupported_call(), scope=child)
+            await interpreter.evaluate(unsupported_block(), scope=child)
 
     asyncio.run(evaluate())
 

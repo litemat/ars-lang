@@ -1,1020 +1,1030 @@
-# TASK 031 — Interpreter: core expressions, Program, assignments and constants
+# TASK 032 — Interpreter: CallExpression and built-in print
 
 ## Goal
 
-Implement the first real ARS evaluation semantics on top of the async Interpreter and lexical Scope foundation created in TASK 030.
+Implement the first ARS runtime callable boundary and execute `CallExpression`.
 
-This milestone evaluates:
+This milestone adds:
 
-- `Program`
-- scalar literals
-- identifiers
-- unary expressions
-- core arithmetic expressions
-- equality/order comparisons
-- logical `and` / `or`
-- null coalescing `??`
-- `RangeExpression` as a runtime range value
-- `AssignmentStatement`
-- `ConstantDeclaration`
-- `ExpressionStatement`
+- runtime callable representation;
+- `CallExpression` evaluation;
+- sequential positional argument evaluation;
+- non-callable runtime error;
+- interpreter-owned built-in registry;
+- built-in `print`;
+- injectable output sink for deterministic tests;
+- ARS-facing formatting for currently supported runtime values.
 
-This milestone does NOT evaluate:
+After this task, code such as:
 
-- `CallExpression`
-- `MemberExpression`
-- `IfStatement`
-- `Block`
-- functions
-- loops
-- WARN
-- network/runtime I/O
+```ars
+print("hello")
+```
 
-The entire evaluation path remains asynchronous and sequential.
+and:
+
+```ars
+value: 10
+print(value)
+```
+
+must execute.
+
+Do NOT implement:
+
+- `MemberExpression` evaluation;
+- `target.ping()` execution;
+- user-defined functions;
+- `FunctionDeclaration`;
+- `return`;
+- `IfStatement` execution;
+- `Block` execution;
+- named/system `.flags`;
+- keyword arguments;
+- WARN;
+- network/runtime I/O.
 
 ---
 
 # Required reading
 
-Read before editing:
+Before editing code, read:
 
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- relevant evaluation/value/operator/assignment/constant sections of `docs/specs/ARS_0.0.1.md`
+- relevant function-call / built-in / output sections of `docs/specs/ARS_0.0.1.md`
 - `ars/ast.py`
 - `ars/interpreter.py`
 - `ars/runtime/scope.py`
-- relevant exports from `ars/runtime/`
-- TASK 030 runtime/interpreter tests
-- current AST operator definitions
+- `ars/runtime/values.py`
+- TASK 030/031 runtime and interpreter tests
+- parser CallExpression tests
 
-Do not read later specs for feature implementation.
-
-Current target:
+Current target remains:
 
 ```text
 ARS 0.0.1
 ```
 
-The authoritative 0.0.1 specification wins where it explicitly defines runtime semantics.
+If ARS 0.0.1 explicitly defines built-in names, `print` arity, output formatting, shadowing, or return value differently from this task, follow the authoritative specification and report the difference.
 
-For semantics not explicitly defined there, use the fallback rules stated in this task.
+Otherwise use the fallback semantics defined here.
 
 ---
 
-# Architecture
+# Existing runtime status
 
-Preserve:
+Currently implemented:
 
 ```text
-ARS AST
-   ↓
-async Interpreter.evaluate(...)
-   ↓
-Scope / runtime values
+Interpreter
+├── async evaluate ✅
+├── lexical Scope ✅
+├── Program execution ✅
+├── scalar literals ✅
+├── Identifier lookup ✅
+├── unary arithmetic / not ✅
+├── binary arithmetic ✅
+├── comparisons ✅
+├── and / or short circuit ✅
+├── ?? short circuit ✅
+├── RangeValue ✅
+├── AssignmentStatement ✅
+├── ConstantDeclaration ✅
+└── ExpressionStatement ✅
 ```
 
-Do NOT:
+Still unsupported:
 
-- execute source strings;
-- run Lexer/Parser inside Interpreter;
-- transpile to Python;
-- use `eval`;
-- use `exec`;
-- use `compile`;
-- add `evaluate()` methods to AST nodes.
+```text
+CallExpression
+MemberExpression
+Block
+IfStatement
+```
 
-AST remains passive.
+TASK 032 implements only the first of these.
 
 ---
 
-# Async requirement
+# Runtime callable boundary
 
-All recursive evaluation continues through:
+Introduce a small ARS runtime callable abstraction.
 
-```python
-await self.evaluate(...)
+Preferred location:
+
+```text
+ars/runtime/callables.py
 ```
 
-or an equivalent async private dispatch path.
+Use a focused representation such as:
 
-Do not introduce a parallel synchronous evaluator.
+```text
+RuntimeCallable
+BuiltinFunction
+```
 
-Execution in this milestone is sequential.
+or equivalent project-consistent naming.
 
-Do NOT use:
+Do NOT create a large function-object hierarchy yet.
+
+---
+
+# RuntimeCallable
+
+A runtime callable needs an asynchronous invocation boundary.
+
+Conceptually:
+
+```python
+async def invoke(
+    self,
+    arguments: tuple[object, ...],
+) -> object:
+    ...
+```
+
+An explicit Protocol or small base abstraction is acceptable.
+
+The important requirements are:
+
+```text
+CallExpression does not invoke arbitrary Python callables directly.
+
+ARS runtime owns the callable boundary.
+
+Invocation is async.
+```
+
+---
+
+# BuiltinFunction
+
+Create a small runtime value representing an ARS built-in function.
+
+Conceptually:
+
+```python
+BuiltinFunction(
+    name: str,
+    implementation: ...
+)
+```
+
+The implementation may internally contain a Python callable because this is runtime infrastructure.
+
+The prohibition against Python callables applies to ARS AST representation, not to the implementation of runtime built-ins.
+
+Do NOT store Python callables inside:
+
+```text
+CallExpression
+Identifier
+other AST nodes
+```
+
+---
+
+# Async invocation
+
+Built-in invocation must fit the async interpreter call graph.
+
+Preferred conceptual flow:
+
+```text
+evaluate CallExpression
+    ↓
+evaluate callee
+    ↓
+evaluate arguments sequentially
+    ↓
+await runtime_callable.invoke(arguments)
+```
+
+Do NOT call:
+
+```python
+asyncio.run(...)
+```
+
+inside the callable layer.
+
+---
+
+# No arbitrary Python-callable bridge
+
+Do NOT make every Python object satisfying:
+
+```python
+callable(value)
+```
+
+automatically callable from ARS.
+
+For example, this is NOT sufficient:
+
+```python
+if callable(value):
+    return value(*args)
+```
+
+ARS needs an explicit runtime callable boundary.
+
+Only approved ARS runtime callable values should be invokable.
+
+---
+
+# CallExpression evaluation
+
+For:
+
+```ars
+f(a, b)
+```
+
+evaluation order is:
+
+1. evaluate `f`;
+2. evaluate argument `a`;
+3. evaluate argument `b`;
+4. invoke resulting runtime callable.
+
+Argument order must exactly match source order.
+
+---
+
+# Sequential argument evaluation
+
+Do NOT evaluate arguments concurrently.
+
+Example:
+
+```ars
+f(first, second, third)
+```
+
+must evaluate:
+
+```text
+first
+then second
+then third
+```
+
+Early ARS execution remains deterministic and sequential.
+
+No:
 
 ```text
 asyncio.gather
 TaskGroup
-Semaphore
 ```
 
 yet.
 
 ---
 
-# Runtime scalar representation
+# Argument failure stops evaluation
 
-Use native Python values for the simple scalar subset:
+If evaluation of argument 2 fails:
 
 ```text
-ARS number  → int | float
-ARS string  → str
-ARS bool    → bool
-ARS null    → None
+argument 1 evaluated
+argument 2 raises
+argument 3 NOT evaluated
+call NOT invoked
 ```
 
-`None` represents ARS null for this runtime stage.
-
-This does NOT mean undefined names return None.
-
-Undefined names still raise the focused Scope error from TASK 030.
+Do not continue argument evaluation after an error.
 
 ---
 
-# Duration and percentage runtime values
+# Callee failure
 
-Do not collapse these into ordinary strings.
-
-Add small immutable ARS-owned runtime value records, preferably in:
-
-```text
-ars/runtime/values.py
-```
-
-Conceptually:
-
-```python
-DurationValue(text: str)
-PercentageValue(text: str)
-```
-
-Preserve their lexer/AST lexical representation for now.
-
-Examples:
+If callee evaluation fails:
 
 ```ars
-3s
-250ms
-92.5%
+missing_function()
 ```
 
-become distinct runtime values rather than Python strings.
+the existing UndefinedNameError should propagate.
 
-Do NOT yet implement:
-
-- duration conversion;
-- unit normalization;
-- percentage arithmetic;
-- implicit conversion to seconds;
-- implicit conversion to 0.925.
-
-Those semantics can be added deliberately later.
+Do not transform undefined function lookup into NotCallableError.
 
 ---
 
-# Runtime RangeValue
-
-Add an immutable ARS-owned runtime representation:
-
-```python
-RangeValue(
-    start: object,
-    end: object,
-    step: object | None,
-)
-```
-
-`RangeValue` represents an ARS inclusive range.
-
-Do NOT use Python `range` as the stored runtime representation.
-
-Python range is half-open and integer-specific, while ARS ranges are language-owned and inclusive.
-
-TASK 031 does NOT expand the range into a list.
-
-Example:
-
-```ars
-1..10
-```
-
-evaluates to conceptually:
-
-```text
-RangeValue(
-    start=1,
-    end=10,
-    step=None,
-)
-```
-
-Example:
-
-```ars
-1..10 by 2
-```
-
-evaluates to:
-
-```text
-RangeValue(
-    start=1,
-    end=10,
-    step=2,
-)
-```
-
-Do not synthesize step `1` when AST step is None.
-
----
-
-# Program evaluation
-
-Implement evaluation of:
-
-```text
-Program
-```
-
-sequentially in source order.
-
-Conceptually:
-
-```text
-result = None
-
-for statement in program.statements:
-    result = await evaluate(statement, scope)
-
-return result
-```
-
-Empty Program returns:
-
-```text
-None
-```
-
-Program evaluation uses the supplied Scope, or Interpreter.global_scope when none is supplied.
-
-Do NOT automatically create a child Scope for Program.
-
----
-
-# Sequential execution
-
-This source:
-
-```ars
-a: 1
-b: a + 1
-c: b + 1
-```
-
-must evaluate in source order so later statements observe earlier bindings.
-
-Do not parallelize Program statements.
-
----
-
-# Literal evaluation
-
-Implement:
-
-```text
-NumberLiteral
-StringLiteral
-BooleanLiteral
-NullLiteral
-DurationLiteral
-PercentageLiteral
-```
-
-Mappings:
-
-```text
-NumberLiteral     → its existing int/float value
-StringLiteral     → its decoded str value
-BooleanLiteral    → bool
-NullLiteral       → None
-DurationLiteral   → DurationValue
-PercentageLiteral → PercentageValue
-```
-
-Do not reinterpret source text already decoded by Lexer/Parser.
-
----
-
-# Identifier evaluation
-
-Implement:
-
-```text
-Identifier(name)
-    ↓
-scope.get(name)
-```
-
-Use the lexical Scope mechanism from TASK 030.
-
-Do not access internal binding dictionaries directly.
-
-Unknown identifier must propagate the focused:
-
-```text
-UndefinedNameError
-```
-
-or equivalent established TASK 030 exception.
-
-Do not convert undefined names to null.
-
----
-
-# AssignmentStatement semantics
-
-ARS syntax:
-
-```ars
-name: expression
-```
-
-is the language's ordinary binding/assignment construct.
-
-If ARS 0.0.1 explicitly defines declaration/reassignment behavior, follow it.
-
-Otherwise TASK 031 authorizes this fallback:
-
-1. evaluate RHS;
-2. if the name already resolves in the lexical chain, rebind the nearest existing mutable binding;
-3. if the name does not resolve, define a new mutable binding in the current Scope;
-4. if the nearest existing binding is constant, propagate `ConstantReassignmentError`.
-
-Conceptually:
-
-```text
-name exists → rebind
-name absent → define current
-```
-
-Do not create a new Scope.
-
----
-
-# Assignment return value
-
-An evaluated AssignmentStatement returns the value assigned.
+# Non-callable error
 
 Example:
 
 ```ars
 value: 10
+value()
 ```
 
-returns runtime value:
+must fail with a focused Interpreter error such as:
 
 ```text
-10
+NotCallableError
 ```
 
-This makes sequential evaluation deterministic and useful to embedders without changing statement syntax.
+or equivalent.
 
-If the authoritative 0.0.1 spec explicitly specifies another result, follow the spec and report it.
+The error should identify the runtime value/type meaningfully.
+
+Do not leak:
+
+```text
+TypeError: 'int' object is not callable
+```
 
 ---
 
-# ConstantDeclaration semantics
+# Unsupported MemberExpression remains important
 
 For:
 
 ```ars
-#limit: expression
+target.ping()
 ```
 
-1. evaluate RHS;
-2. define a new local binding using:
+the AST is:
 
 ```text
-constant=True
+CallExpression
+└── callee = MemberExpression(...)
 ```
 
-3. return the resulting value.
+TASK 032 evaluates the callee first.
 
-Use the Scope definition mechanism from TASK 030.
-
-A duplicate LOCAL declaration must therefore raise the established duplicate-binding error.
-
-Do not silently replace an existing local binding.
-
----
-
-# Constant versus assignment
-
-Example:
-
-```ars
-#limit: 10
-limit: 20
-```
-
-must fail during execution because ordinary assignment attempts to rebind an existing constant.
-
-Do not convert this into WARN yet.
-
-Propagate the focused constant reassignment runtime error.
-
----
-
-# Constant references
-
-Given:
-
-```ars
-#limit: 10
-value: limit
-```
-
-the Identifier `limit` resolves through ordinary Scope lookup.
-
-There is no ConstantReference runtime node.
-
----
-
-# ExpressionStatement
-
-Evaluate its contained expression and return that value.
-
-Example:
-
-```ars
-1 + 2
-```
-
-ExpressionStatement result:
+Because MemberExpression remains unsupported, this source must still fail with:
 
 ```text
-3
+UnsupportedNodeError(MemberExpression)
 ```
 
-No side-effect validation is performed yet.
+Do NOT special-case member calls in CallExpression.
 
 ---
 
-# Unary operators
+# No MethodCallExpression runtime path
 
-Implement existing:
-
-```text
-UnaryOperator.PLUS
-UnaryOperator.MINUS
-UnaryOperator.NOT
-```
-
----
-
-# Numeric definition
-
-For arithmetic unary/binary operators, treat:
-
-```text
-int
-float
-```
-
-as numbers, but do NOT accidentally treat Python:
-
-```text
-bool
-```
-
-as a number merely because `bool` subclasses `int`.
-
-Use an explicit numeric check that excludes bool.
-
----
-
-# Unary PLUS
+Parser deliberately represents:
 
 ```ars
-+10
+target.ping()
 ```
 
-→ `10`
-
-```ars
-+3.5
-```
-
-→ `3.5`
-
-Reject unsupported operand types with a focused Interpreter evaluation/operand error.
-
-Do not let raw Python TypeError escape.
-
----
-
-# Unary MINUS
-
-```ars
--10
-```
-
-→ `-10`
-
-Same numeric restrictions.
-
----
-
-# Unary NOT
-
-If the ARS 0.0.1 spec defines truthiness, follow it.
-
-Otherwise TASK 031 uses strict boolean NOT:
+through normal composition:
 
 ```text
-not true  → false
-not false → true
+MemberExpression
++
+CallExpression
 ```
 
-Non-boolean operands raise a focused operand/type error.
+Interpreter must preserve that architecture.
 
-Do not silently adopt Python truthiness for arbitrary objects unless the ARS spec says so.
+Do not introduce a hidden method-call AST/runtime branch.
 
 ---
 
-# Arithmetic binary operators
+# Built-in registry
 
-Implement:
+Interpreter should have a focused registry of built-in names.
+
+Conceptually:
 
 ```text
-ADD
-SUBTRACT
-MULTIPLY
-DIVIDE
-MODULO
+print → BuiltinFunction(...)
 ```
 
-for numeric operands.
-
-Required examples:
-
-```ars
-1 + 2       → 3
-10 - 3      → 7
-2 * 5       → 10
-10 / 2      → 5.0
-10 % 3      → 1
-```
-
-Preserve normal Python numeric int/float behavior where it matches these ARS semantics.
-
-Do not implement speculative string concatenation unless ARS 0.0.1 explicitly defines it.
-
----
-
-# Invalid arithmetic operands
-
-Parser accepts syntax such as:
-
-```ars
-"hello" - true
-```
-
-but Interpreter must reject unsupported runtime operands with a focused ARS interpreter error.
-
-Do not leak raw:
-
-```text
-TypeError
-AttributeError
-```
-
-from Python operations.
-
----
-
-# Division/modulo by zero
-
-Do not leak Python:
-
-```text
-ZeroDivisionError
-```
-
-directly.
-
-Translate it to a focused Interpreter evaluation error.
-
-Do NOT convert it to WARN in TASK 031.
-
-WARN value semantics come later.
-
----
-
-# Equality
-
-Implement:
-
-```text
-EQUAL
-NOT_EQUAL
-```
-
-for evaluated runtime values.
-
-Examples:
-
-```ars
-10 = 10       → true
-10 != 20      → true
-null = null   → true
-false = false → true
-```
-
-Do not confuse equality with assignment.
-
----
-
-# Ordering comparisons
-
-Implement:
-
-```text
-LESS
-LESS_EQUAL
-GREATER
-GREATER_EQUAL
-```
-
-according to explicit ARS 0.0.1 operand rules.
-
-If the spec does not broaden ordering beyond numbers, use numeric operands only.
-
-Do not let incompatible Python comparisons leak TypeError.
-
-Examples required for numeric values:
-
-```ars
-1 < 2
-1 <= 1
-2 > 1
-2 >= 2
-```
-
----
-
-# `is` and `in`
-
-Read their runtime semantics in ARS 0.0.1 carefully.
-
-If the specification defines them unambiguously, implement exactly those semantics.
-
-If it does NOT define sufficient runtime semantics yet:
-
-- do not substitute Python `is`;
-- do not substitute arbitrary Python `in`;
-- raise the Interpreter's explicit unsupported-operator error for those operators;
-- report the ambiguity in completion.
-
-In particular, do NOT use Python object identity for arbitrary ARS scalar values merely because the operator is spelled `is`.
-
----
-
-# Logical AND / OR
-
-Implement short-circuit evaluation.
-
-Do NOT eagerly evaluate both operands before dispatching BinaryExpression.
-
----
-
-# AND
-
-If left evaluates to false:
-
-```ars
-false and missing_name
-```
-
-must return false without evaluating `missing_name`.
-
-If left is true, evaluate the right side.
-
-Follow ARS 0.0.1 truthiness rules.
-
-If unspecified, require boolean operands.
-
----
-
-# OR
-
-If left evaluates to true:
-
-```ars
-true or missing_name
-```
-
-must return true without evaluating `missing_name`.
-
-If left is false, evaluate the right side.
-
-Again use ARS truthiness if specified, otherwise strict bool.
-
----
-
-# Why AND/OR need special dispatch
-
-Do NOT implement AND/OR by first doing:
+Do not scatter:
 
 ```python
-left = await evaluate(...)
-right = await evaluate(...)
+if name == "print":
 ```
 
-because that destroys short-circuit behavior.
+through Identifier and CallExpression evaluation.
 
-Handle them before ordinary eager binary evaluation.
+A small mapping is appropriate.
 
 ---
 
-# Null coalescing
+# Built-in lookup
+
+If the authoritative ARS 0.0.1 specification defines built-in shadowing/reserved-name behavior, follow it.
+
+Otherwise use this fallback:
+
+```text
+Identifier lookup:
+    1. lexical Scope
+    2. interpreter built-in registry
+    3. UndefinedNameError
+```
+
+This means an explicit lexical binding may shadow a built-in name mechanically.
+
+Do not silently inject built-ins into user Scope bindings unless the specification explicitly requires that model.
+
+---
+
+# Why keep built-ins outside Scope by default
+
+TASK 030 established that Interpreter may receive an externally supplied global Scope.
+
+Mutating that Scope merely by constructing an Interpreter could create duplicate-binding problems.
+
+A separate interpreter-owned built-in registry avoids surprising mutation of injected scopes.
+
+---
+
+# Existing Identifier behavior
+
+TASK 031 currently resolves:
+
+```text
+Identifier → scope.get(name)
+```
+
+Extend it minimally so that an undefined lexical name may resolve from built-ins.
+
+Do NOT change normal lexical lookup ordering.
+
+Nearest lexical binding still wins.
+
+---
+
+# Built-in print
 
 Implement:
 
-```ars
-left ?? right
+```text
+print
 ```
 
-with null-only lazy fallback.
+as the first built-in runtime callable.
 
-Algorithm:
+Parser already treats `print` as an ordinary Identifier.
+
+There is no:
 
 ```text
-left_value = evaluate(left)
-
-if left_value is not null:
-    return left_value
-
-return evaluate(right)
+PrintStatement
 ```
 
-With current null representation:
-
-```text
-null == None
-```
-
-for this check.
+and there must never be one merely for this feature.
 
 ---
 
-# `??` is NOT truthiness
+# Basic print
 
-These must NOT fall back:
-
-```ars
-false ?? true
-0 ?? 10
-"" ?? "fallback"
-```
-
-Only ARS null triggers RHS evaluation.
-
----
-
-# Null-coalescing short circuit
-
-Example:
-
-```ars
-10 ?? missing_name
-```
-
-must return 10 without evaluating `missing_name`.
-
-But:
-
-```ars
-null ?? missing_name
-```
-
-must evaluate RHS and therefore raise UndefinedNameError.
-
-This should be explicitly tested.
-
----
-
-# RangeExpression evaluation
-
-Evaluate:
-
-```text
-start
-end
-optional step
-```
-
-sequentially and create `RangeValue`.
-
-Example:
-
-```ars
-1 + 1..10 by 2
-```
-
-produces a RangeValue containing evaluated runtime values.
-
-Do not iterate it.
-
-Do not validate zero step yet unless ARS 0.0.1 explicitly requires validation at construction time.
-
-Do not convert to Python range/list.
-
----
-
-# Range inclusivity
-
-RangeValue represents an inclusive ARS range by type semantics.
-
-Do not add Python half-open behavior.
-
-Actual iteration/membership behavior may be implemented in a later runtime task.
-
----
-
-# Calls remain unsupported
-
-This must still raise UnsupportedNodeError:
+Source:
 
 ```ars
 print("hello")
 ```
 
-because CallExpression execution belongs to TASK 032.
+must produce one output line:
 
-Do not add built-ins yet.
+```text
+hello
+```
+
+and return ARS null:
+
+```text
+None
+```
+
+at the current runtime layer.
+
+If the specification defines another return value, follow it and report it.
 
 ---
 
-# Member access remains unsupported
+# print zero arguments
 
-This remains unevaluated:
+Fallback semantics:
 
 ```ars
-response.code
+print()
 ```
 
-Do not use Python `getattr()` yet.
+outputs one empty line and returns None.
 
-ARS runtime/member resolution will be designed separately.
-
----
-
-# IF remains unsupported
-
-Even though IfStatement parses, calling Interpreter on it in TASK 031 must still raise UnsupportedNodeError.
-
-TASK 033 owns conditional execution.
+If ARS 0.0.1 specifies a different arity, follow the specification.
 
 ---
 
-# Block remains unsupported directly
+# print multiple arguments
 
-Do not implement standalone Block evaluation in TASK 031 merely for IF.
+Fallback semantics:
 
-TASK 033 will decide block execution/scope behavior together with conditionals.
+```ars
+print("value:", 10)
+```
 
----
-
-# Program containing unsupported statement
-
-If Program reaches an unsupported node such as CallExpression wrapped in ExpressionStatement, evaluation fails at that point.
-
-Do not skip unsupported statements.
-
-Do not continue after failure.
-
----
-
-# Errors
-
-Keep the error hierarchy small.
-
-Existing:
+outputs:
 
 ```text
-InterpreterError
-UnsupportedNodeError
+value: 10
 ```
 
-may be extended with focused types conceptually like:
+Arguments are separated by exactly one ASCII space.
 
-```text
-EvaluationError
-├── InvalidOperandError
-├── DivisionByZeroError
-└── UnsupportedOperatorError
-```
+One output call corresponds to one ARS `print(...)` call.
 
-Exact naming may follow project conventions.
-
-Do not build a large speculative error framework.
+Do not call the output sink separately for each argument.
 
 ---
 
-# Python exception boundary
+# Output sink
 
-For operations implemented in this task, avoid leaking incidental Python exceptions.
+Do not make tests depend only on patching Python stdout.
 
-Translate expected language-operation failures into focused Interpreter errors.
+Allow Interpreter to receive an output sink.
 
-Do NOT catch:
+Conceptually:
+
+```python
+Interpreter(
+    ...,
+    output=...
+)
+```
+
+The sink may be a synchronous callable:
+
+```text
+str → None
+```
+
+Example test:
+
+```python
+lines = []
+interpreter = Interpreter(output=lines.append)
+```
+
+Then:
+
+```ars
+print("hello")
+```
+
+results in:
+
+```python
+lines == ["hello"]
+```
+
+---
+
+# Default output
+
+When no output sink is supplied, use normal terminal/stdout behavior compatible with Python `print`.
+
+Do not introduce CLI code in this milestone.
+
+Interpreter may use a small default sink internally.
+
+---
+
+# Output sink isolation
+
+Two Interpreter instances may have different output sinks.
+
+Do not use one mutable global sink.
+
+---
+
+# Runtime value formatting
+
+Add a focused runtime formatting helper.
+
+Possible location:
+
+```text
+ars/runtime/values.py
+```
+
+or a small dedicated runtime formatting function.
+
+Do NOT put formatting logic inside AST.
+
+---
+
+# Required fallback formatting
+
+If ARS 0.0.1 does not explicitly define display formatting, use:
+
+```text
+None        → "null"
+False       → "false"
+True        → "true"
+int/float   → normal textual number
+str         → contents without quotes
+Duration    → original lexical text
+Percentage  → original lexical text
+```
+
+Examples:
+
+```ars
+print(null)
+```
+
+→
+
+```text
+null
+```
+
+```ars
+print(true, false)
+```
+
+→
+
+```text
+true false
+```
+
+```ars
+print(3s, 92.5%)
+```
+
+→
+
+```text
+3s 92.5%
+```
+
+---
+
+# RangeValue formatting
+
+Support deterministic formatting of the already implemented RangeValue.
+
+Without explicit step:
+
+```text
+RangeValue(1, 10, None)
+```
+
+formats as:
+
+```text
+1..10
+```
+
+With explicit step:
+
+```text
+RangeValue(1, 10, 2)
+```
+
+formats as:
+
+```text
+1..10 by 2
+```
+
+Format nested scalar components using the same ARS runtime formatting helper.
+
+Do not expand a range into elements.
+
+---
+
+# Unknown runtime value formatting
+
+Do not blindly expose unstable object memory addresses such as:
+
+```text
+<BuiltinFunction object at 0x...>
+```
+
+If print receives a runtime value for which user-facing formatting is not defined, raise a focused formatting/evaluation error rather than leaking Python repr internals.
+
+Builtin functions themselves do not need to be printable in this milestone unless the specification says otherwise.
+
+---
+
+# String formatting
+
+A String runtime value prints its contents directly:
+
+```ars
+print("hello")
+```
+
+outputs:
+
+```text
+hello
+```
+
+not:
+
+```text
+"hello"
+```
+
+The quotes are source syntax, not runtime string contents.
+
+---
+
+# Boolean formatting
+
+Use lowercase ARS spellings:
+
+```text
+true
+false
+```
+
+not Python:
+
+```text
+True
+False
+```
+
+---
+
+# Null formatting
+
+Use:
+
+```text
+null
+```
+
+not:
+
+```text
+None
+```
+
+---
+
+# BuiltinFunction return value
+
+The `print` built-in returns:
+
+```text
+None
+```
+
+representing ARS null.
+
+Therefore:
+
+```ars
+result: print("hello")
+```
+
+is syntactically and dynamically valid in this milestone and binds:
+
+```text
+result → null
+```
+
+No effect/type validator exists yet.
+
+---
+
+# Nested calls
+
+The runtime callable mechanism should naturally support syntax such as:
+
+```ars
+print(print("inner"))
+```
+
+Evaluation order:
+
+1. resolve outer print;
+2. evaluate inner CallExpression;
+3. inner print emits `inner` and returns null;
+4. outer print formats null and emits `null`;
+5. outer call returns null.
+
+This is a useful integration test.
+
+---
+
+# Calling returned callable
+
+Parser supports:
+
+```ars
+factory()()
+```
+
+but TASK 032 only has the print built-in.
+
+Do not invent `factory`.
+
+The generic CallExpression evaluator should nevertheless operate on the evaluated callee value rather than assuming the AST callee is always Identifier.
+
+This keeps future user-defined functions possible.
+
+---
+
+# Built-in object must be runtime value
+
+Example conceptual lookup:
+
+```text
+Identifier("print")
+    ↓
+BuiltinFunction("print")
+```
+
+CallExpression then recognizes the resulting runtime value as ARS-callable.
+
+Do not have CallExpression inspect the identifier spelling itself.
+
+---
+
+# Built-in shadowing fallback
+
+Under the fallback policy:
+
+```ars
+print: 10
+print("hello")
+```
+
+the second statement resolves lexical binding `print → 10` and therefore raises NotCallableError.
+
+Do not secretly bypass Scope because the identifier spelling is `print`.
+
+If the specification makes built-in names reserved, follow that instead and report the difference.
+
+---
+
+# Built-in arguments are runtime values
+
+`BuiltinFunction` receives evaluated runtime values.
+
+It does NOT receive AST argument nodes.
+
+Do not make individual built-ins recursively evaluate their own AST arguments.
+
+Interpreter owns argument evaluation.
+
+---
+
+# No lazy built-in arguments
+
+`print` is eager.
+
+All its supplied positional arguments are evaluated in source order before invocation.
+
+Short-circuit behavior remains specific to:
+
+```text
+and
+or
+??
+```
+
+not generic CallExpression.
+
+---
+
+# Call result
+
+`Interpreter.evaluate(CallExpression)` returns whatever the runtime callable returns.
+
+For print:
+
+```text
+None
+```
+
+Future runtime callables may return other ARS values.
+
+Do not force every call to return null.
+
+---
+
+# Call errors
+
+Add focused errors only as needed.
+
+Likely:
+
+```text
+NotCallableError
+RuntimeFormattingError
+```
+
+or equivalent.
+
+Do not create a huge invocation exception hierarchy.
+
+---
+
+# Built-in internal failures
+
+Do not wrap the entire invocation system in:
 
 ```python
 except Exception:
 ```
 
-around the entire evaluator.
+Expected ARS-level call errors should use focused Interpreter/runtime errors.
 
-Unexpected implementation bugs should still be visible during development.
+Unexpected implementation bugs should remain visible during development.
 
 ---
 
-# WARN boundary
+# No WARN conversion
 
-Do NOT turn:
+Call/evaluation errors in TASK 032 remain Python-side ARS interpreter/runtime exceptions.
+
+Do NOT convert:
 
 ```text
+NotCallableError
 UndefinedNameError
-ConstantReassignmentError
-InvalidOperandError
-DivisionByZeroError
 ```
 
-into ARS WARN values yet.
-
-WARN semantics remain a later explicit milestone.
+into WARN yet.
 
 ---
 
-# Evaluation dispatch
+# No user-defined functions
 
-Extend TASK 030's explicit, readable dispatch.
+Do NOT implement:
 
-Supported production nodes after TASK 031:
-
-```text
-Program
-
-NumberLiteral
-StringLiteral
-BooleanLiteral
-NullLiteral
-DurationLiteral
-PercentageLiteral
-Identifier
-
-UnaryExpression
-BinaryExpression
-NullCoalesceExpression
-RangeExpression
-
-AssignmentStatement
-ConstantDeclaration
-ExpressionStatement
+```ars
+func add(a, b):
 ```
 
-Unsupported:
+or function runtime closures.
 
-```text
-MemberExpression
-CallExpression
-Block
-IfStatement
-```
-
-plus all future nodes.
-
-Do not introduce reflection-heavy visitor infrastructure.
+The runtime callable abstraction is being introduced specifically so later function values can integrate without rewriting CallExpression.
 
 ---
 
-# Evaluation scope propagation
+# No `return`
 
-Every recursive child evaluation must use the active Scope.
+No function return-control signal in this task.
 
-Do not accidentally fall back to global_scope midway through a nested evaluation.
+---
 
-For example:
+# No MemberExpression
+
+Do NOT implement:
 
 ```text
-evaluate AssignmentStatement in supplied child scope
-    ↓
-evaluate RHS in same supplied child scope
+object.member
 ```
+
+runtime resolution.
+
+Do not use Python:
+
+```python
+getattr(...)
+```
+
+for ARS members.
+
+That requires explicit ARS runtime object semantics.
+
+---
+
+# No `target.ping()`
+
+Even though this is an important future ARS use case:
+
+```ars
+target.ping()
+```
+
+must remain unsupported because MemberExpression is unsupported.
+
+Do not add fake network behavior.
+
+---
+
+# No named/system flags
+
+Parser has not implemented call flags such as:
+
+```ars
+scan(.timeout: 2s)
+```
+
+Do not introduce them at runtime.
 
 ---
 
@@ -1023,319 +1033,334 @@ evaluate RHS in same supplied child scope
 Add focused tests, preferably:
 
 ```text
-tests/runtime/test_values.py
-tests/interpreter/test_core_evaluation.py
+tests/runtime/test_callables.py
+tests/interpreter/test_call_evaluation.py
+tests/interpreter/test_builtin_print.py
 ```
 
-Keep TASK 030 tests.
+Follow current organization if a smaller number of files is cleaner.
 
 ---
 
-# Required literal tests
+# Runtime callable test
 
-Verify:
+Verify BuiltinFunction or equivalent:
 
-```text
-10
-3.5
-"hello"
-true
-false
-null
-3s
-92.5%
-```
+- has stable name;
+- implements async invocation;
+- receives an immutable ordered argument tuple;
+- returns implementation result.
 
-evaluate into their intended runtime representations.
+Do not test private implementation details unnecessarily.
 
 ---
 
-# Identifier tests
+# Simple call test
 
-- local lookup;
-- parent lookup through an explicitly supplied child Scope;
-- undefined identifier error.
-
----
-
-# Assignment tests
-
-Test:
-
-```ars
-value: 10
-```
-
-creates a mutable binding when absent.
-
-Then:
-
-```ars
-value: 20
-```
-
-rebinds according to the selected ARS/fallback semantics.
-
-Verify final lookup.
-
----
-
-# Constant tests
-
-```ars
-#limit: 10
-```
-
-creates a constant binding.
-
-Verify:
-
-```text
-value == 10
-constant == true
-```
-
-through Scope APIs.
-
-Then:
-
-```ars
-limit: 20
-```
-
-must fail constant rebind.
-
-Duplicate local:
-
-```ars
-#limit: 10
-#limit: 20
-```
-
-must fail according to Scope duplicate-definition behavior.
-
----
-
-# Program sequential test
-
-Use real Lexer + Parser:
-
-```ars
-a: 1
-b: a + 1
-c: b + 1
-```
-
-After evaluation:
-
-```text
-a == 1
-b == 2
-c == 3
-```
-
----
-
-# Arithmetic tests
-
-Cover:
-
-```text
-+ - * / %
-```
-
-and mixed precedence through a parsed source expression:
-
-```ars
-result: 1 + 2 * 3
-```
-
-→ `7`
-
----
-
-# Unary tests
-
-Cover:
-
-```ars
--10
-+10
-not true
-not false
-```
-
-and invalid operands.
-
----
-
-# Comparison tests
-
-Cover numeric:
-
-```text
-=
-!=
-<
-<=
->
->=
-```
-
-including arithmetic operands.
-
----
-
-# Logical short-circuit tests
-
-Critical:
-
-```ars
-false and missing_name
-```
-
-must not resolve missing_name.
-
-```ars
-true or missing_name
-```
-
-must not resolve missing_name.
-
-Also test the paths where RHS is required.
-
----
-
-# Null coalescing tests
-
-Critical:
-
-```ars
-false ?? true
-```
-
-returns false.
-
-```ars
-0 ?? 10
-```
-
-returns 0.
-
-```ars
-null ?? 10
-```
-
-returns 10.
-
-```ars
-10 ?? missing_name
-```
-
-returns 10 without undefined-name error.
-
-```ars
-null ?? missing_name
-```
-
-raises UndefinedNameError.
-
----
-
-# Range tests
-
-Verify:
-
-```ars
-1..10
-```
-
-returns RangeValue with:
-
-```text
-start=1
-end=10
-step=None
-```
-
-and:
-
-```ars
-1..10 by 2
-```
-
-has step 2.
-
-No list expansion.
-
----
-
-# Duration/percentage tests
-
-Verify they are NOT plain strings.
-
-Verify exact lexical payload is retained.
-
----
-
-# ExpressionStatement result
-
-Example:
-
-```ars
-1 + 2
-```
-
-evaluates to `3`.
-
----
-
-# Program result
-
-Empty Program returns None.
-
-For non-empty Program, verify the selected sequential-result behavior from this task/spec.
-
----
-
-# Unsupported node regression
-
-These must still fail explicitly:
+Using parsed source:
 
 ```ars
 print("hello")
 ```
 
-and:
+verify:
 
-```ars
-if true:
-    value: 1
+```text
+output == ["hello"]
+evaluation result is None
 ```
-
-with UnsupportedNodeError at the appropriate unimplemented AST node.
-
-Do not accidentally implement TASK 032/033.
 
 ---
 
-# Full source integration
+# Zero argument print
+
+```ars
+print()
+```
+
+must produce:
+
+```text
+[""]
+```
+
+under fallback semantics.
+
+---
+
+# Multi-argument print
+
+```ars
+print("value:", 10, true, null)
+```
+
+expected fallback output:
+
+```text
+value: 10 true null
+```
+
+---
+
+# Runtime scalar formatting
+
+Test:
+
+```ars
+print(10)
+print(3.5)
+print(true)
+print(false)
+print(null)
+print("hello")
+```
+
+Verify ARS spellings, not Python repr spellings.
+
+---
+
+# Duration / percentage formatting
+
+```ars
+print(3s)
+print(92.5%)
+```
+
+must preserve lexical text.
+
+---
+
+# Range formatting
+
+```ars
+print(1..10)
+print(1..10 by 2)
+```
+
+must not expand the range.
+
+Expected fallback output:
+
+```text
+1..10
+1..10 by 2
+```
+
+---
+
+# Expression arguments
+
+```ars
+print(1 + 2 * 3)
+```
+
+outputs:
+
+```text
+7
+```
+
+---
+
+# Identifier argument
+
+```ars
+value: 10
+print(value)
+```
+
+outputs `10`.
+
+---
+
+# Constant argument
+
+```ars
+#limit: 10
+print(limit)
+```
+
+outputs `10`.
+
+---
+
+# Null coalescing argument
+
+```ars
+value: null
+print(value ?? 42)
+```
+
+outputs `42`.
+
+---
+
+# Nested print
+
+```ars
+print(print("inner"))
+```
+
+must output, in order:
+
+```text
+inner
+null
+```
+
+and final evaluation result is None.
+
+---
+
+# Evaluation order
+
+Use custom callable/test values if necessary to prove call arguments evaluate sequentially in source order.
+
+Do not use concurrency.
+
+---
+
+# Missing callee
+
+```ars
+missing()
+```
+
+must raise UndefinedNameError.
+
+---
+
+# Non-callable
+
+```ars
+value: 10
+value()
+```
+
+must raise NotCallableError or equivalent.
+
+No raw Python TypeError.
+
+---
+
+# Lexical shadowing fallback
+
+If built-in shadowing is not overridden by the spec:
+
+```ars
+print: 10
+print("hello")
+```
+
+must raise NotCallableError because lexical lookup wins.
+
+---
+
+# Explicit Scope built-in lookup
+
+Verify existing lexical Scope lookup continues to take precedence before built-in lookup.
+
+Do not alter parent-scope behavior.
+
+---
+
+# Call as assignment RHS
+
+```ars
+result: print("hello")
+```
+
+must:
+
+```text
+emit "hello"
+bind result == None
+```
+
+---
+
+# Multiple calls Program
+
+```ars
+print("one")
+print("two")
+print("three")
+```
+
+must produce output in exact source order.
+
+---
+
+# Unsupported member call
+
+Critical regression:
+
+```ars
+target.ping()
+```
+
+must still fail because MemberExpression remains unsupported.
+
+Do not fake target/member semantics.
+
+---
+
+# Unsupported IF regression
+
+```ars
+if true:
+    print("yes")
+```
+
+must still raise UnsupportedNodeError for IfStatement when evaluation reaches it.
+
+TASK 033 implements it.
+
+---
+
+# Empty Program regression
+
+Still returns None and emits nothing.
+
+---
+
+# Existing TASK 031 regression
+
+All existing:
+
+```text
+literal
+identifier
+scope
+assignment
+constant
+arithmetic
+comparison
+logical
+??
+range
+Program
+```
+
+tests remain green.
+
+---
+
+# Full vertical integration before IF
 
 Use:
 
 ```ars
-#limit: 10
+#target: 20
 
-value: 5
+value: 10
 result: value * 2
-healthy: result = limit
-selected: null ?? 42
-ports: 1..10 by 2
 
-result = limit
+print("result:", result)
+print("matches:", result = target)
 ```
 
-Run:
+Evaluate:
 
 ```text
 Lexer
@@ -1345,28 +1370,18 @@ Parser.parse_program()
 Interpreter.evaluate(program)
 ```
 
-Verify:
+Expected fallback output:
 
 ```text
-limit    == 10 and constant
-value    == 5
-result   == 10
-healthy  == true
-selected == 42
-ports    == RangeValue(1, 10, 2)
+result: 20
+matches: true
 ```
 
-and final equality expression evaluates true.
+Final Program result is the return value of the final print call:
 
----
-
-# No parser changes unless absolutely required
-
-TASK 031 is an Interpreter/runtime task.
-
-Do not refactor parser grammar.
-
-Existing parser suite must remain green.
+```text
+None
+```
 
 ---
 
@@ -1386,27 +1401,27 @@ All tests must pass.
 
 Do NOT implement:
 
-- CallExpression execution;
-- built-ins;
-- print;
 - MemberExpression evaluation;
-- Python getattr bridging;
+- attribute/member lookup;
+- `getattr`;
+- target/network runtime objects;
+- user-defined functions;
+- FunctionDeclaration;
+- ReturnStatement;
 - Block execution;
 - IfStatement execution;
-- function declarations;
-- return;
-- for;
-- loop;
-- break;
-- continue;
+- loops;
+- break/continue;
 - collect;
 - except;
 - WARN;
-- network calls;
-- file I/O;
-- subprocesses;
+- runtime networking;
+- files;
+- subprocess;
 - HTTP;
-- concurrency.
+- concurrent argument evaluation;
+- named/system flags;
+- keyword arguments.
 
 Do not implement the next milestone.
 
@@ -1416,29 +1431,30 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. Program executes sequentially.
-2. all scalar literal types have runtime values.
-3. Identifier resolves through Scope.
-4. assignments create/rebind according to the specified policy.
-5. constants are defined with constant metadata.
-6. constant reassignment fails.
-7. ExpressionStatement evaluates its expression.
-8. unary numeric and NOT semantics work.
-9. arithmetic operators work for supported numeric values.
-10. numeric comparisons/equality work.
-11. AND/OR short-circuit.
-12. `??` is null-only and short-circuiting.
-13. RangeExpression creates ARS RangeValue without expansion.
-14. Duration/Percentage stay distinct from strings.
-15. expected operand/runtime failures use focused Interpreter errors.
-16. no WARN conversion exists.
-17. CallExpression remains unsupported.
+1. an ARS runtime callable boundary exists.
+2. invocation is asynchronous.
+3. CallExpression evaluates callee first.
+4. arguments evaluate sequentially in source order.
+5. only ARS runtime callable values can be invoked.
+6. non-callables raise focused error.
+7. built-in registry exists.
+8. lexical names and built-ins resolve using the documented policy.
+9. built-in print exists.
+10. print uses an injectable output sink.
+11. print zero/multiple arguments follow spec/fallback semantics.
+12. ARS bool/null formatting is not Python formatting.
+13. Duration/Percentage preserve their textual value.
+14. RangeValue prints deterministically without expansion.
+15. print returns ARS null.
+16. call results may participate in existing assignments/expressions.
+17. nested calls work.
 18. MemberExpression remains unsupported.
-19. IfStatement/Block execution remain unsupported.
-20. evaluation remains async and sequential.
-21. no eval/exec/compile/transpilation exists.
-22. full test suite passes.
-23. no next milestone was implemented.
+19. IfStatement remains unsupported.
+20. user-defined functions remain unsupported.
+21. execution remains async and sequential.
+22. no eval/exec/compile/transpilation exists.
+23. full test suite passes.
+24. no next milestone was implemented.
 
 ---
 
@@ -1448,7 +1464,7 @@ Report:
 
 ## Implemented
 
-Exact evaluation semantics added.
+Exact runtime callable / CallExpression / built-in print functionality.
 
 ## Files changed
 
@@ -1458,47 +1474,53 @@ Exact files changed.
 
 Exact command and result.
 
-## Runtime values
+## Callable model
 
-Describe scalar, DurationValue, PercentageValue and RangeValue representations.
+Describe the ARS runtime callable abstraction and how CallExpression invokes it.
 
-## Assignment semantics
+## Built-in lookup
 
-State exactly how `name: value` behaves when:
+State exact lexical-scope versus built-in lookup policy.
 
-- name is absent;
-- mutable name already exists;
-- constant name already exists;
-- parent binding exists.
+## Print
 
-## Constants
+State:
 
-Confirm ConstantDeclaration uses Scope constant metadata.
+- supported arity;
+- output formatting;
+- return value;
+- output sink behavior.
 
-## Short circuiting
+## Evaluation order
 
-Confirm AND / OR / `??` lazy behavior.
+Confirm callee then positional arguments are evaluated sequentially.
 
 ## Errors
 
-List focused evaluation errors added and confirm expected Python operation exceptions do not leak.
+List focused call/formatting errors.
 
-## Unsupported nodes
+## Unsupported runtime
 
-Confirm CallExpression, MemberExpression, IfStatement and Block remain unsupported.
+Confirm:
+
+```text
+MemberExpression
+IfStatement
+Block
+user functions
+```
+
+remain unsupported.
 
 ## Ambiguities
 
-Report what ARS 0.0.1 says or does not say about:
+Report anything ARS 0.0.1 does or does not define about:
 
-- truthiness;
-- `is`;
-- `in`;
-- ordering non-numeric values;
-- assignment scope/rebinding;
-- Program result value.
-
-Do not invent missing semantics beyond the explicit fallback rules in this task.
+- built-in shadowing;
+- print arity;
+- print formatting;
+- print return value;
+- runtime callable representation.
 
 ## Current pipeline
 
@@ -1507,23 +1529,19 @@ SOURCE → LEXER → TOKENS ✅
 PARSER → AST ✅
 
 INTERPRETER
-├── Scope / bindings ✅
+├── core values/operators ✅
+├── scope/assignments/constants ✅
 ├── Program ✅
-├── literals / identifiers ✅
-├── unary / arithmetic ✅
-├── comparisons ✅
-├── logical short circuit ✅
-├── ?? ✅
-├── ranges as values ✅
-├── assignments ✅
-├── constants ✅
-├── calls ❌
-├── member runtime ❌
-└── if execution ❌
+├── runtime callable boundary ✅
+├── CallExpression ✅
+├── built-in print ✅
+├── MemberExpression ❌
+├── Block execution ❌
+└── If execution ❌
 ```
 
 ## Next milestone
 
-`Interpreter: CallExpression and built-in print`
+`Interpreter: Block and if / elif / else execution`
 
 Do not implement it.
