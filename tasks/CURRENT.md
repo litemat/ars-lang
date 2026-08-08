@@ -1,1109 +1,1020 @@
-# TASK 030 — Interpreter: foundation and lexical scopes
+# TASK 031 — Interpreter: core expressions, Program, assignments and constants
 
 ## Goal
 
-Create the first execution-layer foundation for ARS 0.0.1.
+Implement the first real ARS evaluation semantics on top of the async Interpreter and lexical Scope foundation created in TASK 030.
 
-This milestone introduces:
+This milestone evaluates:
 
-- an asynchronous Interpreter entry point;
-- lexical Scope infrastructure;
-- runtime bindings;
-- parent-scope lookup;
-- mutable versus constant binding metadata;
-- focused runtime/interpreter errors;
-- infrastructure required by later expression/statement evaluation.
+- `Program`
+- scalar literals
+- identifiers
+- unary expressions
+- core arithmetic expressions
+- equality/order comparisons
+- logical `and` / `or`
+- null coalescing `??`
+- `RangeExpression` as a runtime range value
+- `AssignmentStatement`
+- `ConstantDeclaration`
+- `ExpressionStatement`
 
-This milestone does NOT yet evaluate ARS expressions or statements.
+This milestone does NOT evaluate:
 
-In particular, do NOT implement:
+- `CallExpression`
+- `MemberExpression`
+- `IfStatement`
+- `Block`
+- functions
+- loops
+- WARN
+- network/runtime I/O
 
-- literal evaluation;
-- arithmetic;
-- comparisons;
-- logical operators;
-- null coalescing;
-- ranges;
-- assignment execution;
-- constant declaration execution;
-- call execution;
-- `print`;
-- IF execution;
-- WARN;
-- concurrency.
-
-The point of TASK 030 is to establish a stable execution architecture before semantics are added.
+The entire evaluation path remains asynchronous and sequential.
 
 ---
 
 # Required reading
 
-Before editing code, read:
+Read before editing:
 
 - `AGENTS.md`
 - `docs/CURRENT.md`
 - `tasks/CURRENT.md`
-- interpreter/runtime/scope sections relevant to ARS 0.0.1 in `docs/specs/ARS_0.0.1.md`
-- relevant architecture notes in `docs/grammar/GRAMMAR.md` only if they affect AST ownership
+- relevant evaluation/value/operator/assignment/constant sections of `docs/specs/ARS_0.0.1.md`
 - `ars/ast.py`
 - `ars/interpreter.py`
-- current `ars/runtime/` package
-- current interpreter/runtime tests if any
-- current parser/AST tests only as needed to understand production node types
+- `ars/runtime/scope.py`
+- relevant exports from `ars/runtime/`
+- TASK 030 runtime/interpreter tests
+- current AST operator definitions
 
-Current target remains:
+Do not read later specs for feature implementation.
+
+Current target:
 
 ```text
 ARS 0.0.1
 ```
 
-Do not implement ARS 0.0.2/0.0.3 runtime functionality.
+The authoritative 0.0.1 specification wins where it explicitly defines runtime semantics.
+
+For semantics not explicitly defined there, use the fallback rules stated in this task.
 
 ---
 
-# Architectural requirement
+# Architecture
 
-The execution pipeline remains:
+Preserve:
 
 ```text
-ARS source
-    ↓
-Lexer
-    ↓
-Tokens
-    ↓
-Parser
-    ↓
-AST
-    ↓
-Validator
-    ↓
-Interpreter
-    ↓
-ARS Runtime
-    ↓
-Python primitives
+ARS AST
+   ↓
+async Interpreter.evaluate(...)
+   ↓
+Scope / runtime values
 ```
 
-Do NOT bypass this architecture.
+Do NOT:
 
-Especially do NOT transpile ARS source into Python and execute it.
+- execute source strings;
+- run Lexer/Parser inside Interpreter;
+- transpile to Python;
+- use `eval`;
+- use `exec`;
+- use `compile`;
+- add `evaluate()` methods to AST nodes.
 
-Forbidden:
-
-```python
-eval(...)
-exec(...)
-compile(...)
-```
-
-for executing ARS source.
-
-The Interpreter consumes ARS AST nodes.
-
-It does NOT consume source text.
+AST remains passive.
 
 ---
 
-# Async from day one
+# Async requirement
 
-The public evaluation entry point must be asynchronous from the start.
+All recursive evaluation continues through:
+
+```python
+await self.evaluate(...)
+```
+
+or an equivalent async private dispatch path.
+
+Do not introduce a parallel synchronous evaluator.
+
+Execution in this milestone is sequential.
+
+Do NOT use:
+
+```text
+asyncio.gather
+TaskGroup
+Semaphore
+```
+
+yet.
+
+---
+
+# Runtime scalar representation
+
+Use native Python values for the simple scalar subset:
+
+```text
+ARS number  → int | float
+ARS string  → str
+ARS bool    → bool
+ARS null    → None
+```
+
+`None` represents ARS null for this runtime stage.
+
+This does NOT mean undefined names return None.
+
+Undefined names still raise the focused Scope error from TASK 030.
+
+---
+
+# Duration and percentage runtime values
+
+Do not collapse these into ordinary strings.
+
+Add small immutable ARS-owned runtime value records, preferably in:
+
+```text
+ars/runtime/values.py
+```
 
 Conceptually:
 
 ```python
-async def evaluate(
-    self,
-    node: Node,
-    scope: Scope | None = None,
-) -> object:
-    ...
+DurationValue(text: str)
+PercentageValue(text: str)
 ```
 
-Exact return annotation may use a project-local runtime value alias if one already exists.
+Preserve their lexer/AST lexical representation for now.
 
-The important requirement:
-
-```text
-Interpreter.evaluate(...) is async
-```
-
-even though TASK 030 performs no asynchronous I/O.
-
-Do NOT create a synchronous evaluator that will later need to be redesigned.
-
----
-
-# Why async now
-
-ARS is intended for:
-
-- networking;
-- concurrent I/O;
-- process execution;
-- infrastructure diagnostics;
-- HTTP;
-- files;
-- resilient operations.
-
-Later expressions such as:
+Examples:
 
 ```ars
-target.ping()
-target.tcp(443).open()
+3s
+250ms
+92.5%
 ```
 
-may require asynchronous runtime work.
+become distinct runtime values rather than Python strings.
 
-Therefore the evaluation call graph must be async before those features arrive.
+Do NOT yet implement:
+
+- duration conversion;
+- unit normalization;
+- percentage arithmetic;
+- implicit conversion to seconds;
+- implicit conversion to 0.925.
+
+Those semantics can be added deliberately later.
 
 ---
 
-# Interpreter does not own the event loop
+# Runtime RangeValue
 
-Do NOT call:
+Add an immutable ARS-owned runtime representation:
 
 ```python
-asyncio.run(...)
+RangeValue(
+    start: object,
+    end: object,
+    step: object | None,
+)
 ```
 
-inside the Interpreter.
+`RangeValue` represents an ARS inclusive range.
 
-Do NOT create or close event loops.
+Do NOT use Python `range` as the stored runtime representation.
 
-The caller owns asynchronous execution.
+Python range is half-open and integer-specific, while ARS ranges are language-owned and inclusive.
 
-Future CLI code may eventually do something equivalent to:
-
-```python
-asyncio.run(interpreter.evaluate(program))
-```
-
-but that is NOT part of TASK 030.
-
----
-
-# New runtime scope infrastructure
-
-Preferred location:
-
-```text
-ars/runtime/scope.py
-```
-
-Add:
-
-```text
-Binding
-Scope
-```
-
-plus focused scope exceptions.
-
-If the repository already has an established runtime-module naming convention, follow it.
-
-Do not put lexical environment mechanics into AST nodes.
-
----
-
-# Binding
-
-Create an ARS runtime binding record conceptually equivalent to:
-
-```python
-@dataclass(frozen=True, slots=True)
-class Binding:
-    value: object
-    constant: bool = False
-```
-
-This represents one resolved runtime name binding.
-
-The exact value type is intentionally broad for TASK 030.
-
-Do NOT create the complete ARS runtime value hierarchy yet.
-
----
-
-# Why `object` is acceptable for now
-
-Later ARS runtime values will include language-specific behavior such as:
-
-```text
-null
-WARN
-possibly structured runtime objects
-```
-
-TASK 030 does not define that system.
-
-Scope should simply be capable of storing an opaque runtime value.
-
-Do not prematurely create dozens of wrapper classes such as:
-
-```text
-ArsInteger
-ArsFloat
-ArsString
-ArsBoolean
-ArsDuration
-ArsPercentage
-```
-
-unless they already exist in the repository.
-
----
-
-# Binding immutability
-
-Binding metadata should behave as a value record.
-
-If a mutable binding receives a new runtime value, Scope may replace its Binding record rather than mutating fields inside a frozen Binding.
-
-This keeps binding state explicit.
-
----
-
-# Scope
-
-Create a lexical:
-
-```text
-Scope
-```
-
-with:
-
-```text
-parent: Scope | None
-local bindings
-```
-
-Conceptually:
-
-```text
-global scope
-    ↑ parent
-function/block scope
-    ↑ parent
-nested scope
-```
-
-TASK 030 implements only the mechanism.
-
-It does NOT yet decide which AST constructs create child scopes.
-
----
-
-# Scope isolation
-
-Every Scope owns its own local binding map.
-
-Two independently created scopes must not share a default mutable dictionary.
-
-Avoid code equivalent to:
-
-```python
-def __init__(self, bindings={}):
-```
-
-Use a new binding map per Scope instance.
-
----
-
-# Scope parent
-
-A Scope may optionally have:
-
-```python
-parent: Scope | None
-```
-
-The root/global Scope has:
-
-```text
-parent = None
-```
-
-A child Scope refers to its lexical parent.
-
----
-
-# Child creation
-
-A convenience API such as:
-
-```python
-child() -> Scope
-```
-
-is appropriate.
-
-Conceptually:
-
-```python
-global_scope = Scope()
-child_scope = global_scope.child()
-```
-
-must result in:
-
-```text
-child_scope.parent is global_scope
-```
-
-Do not copy all parent bindings into the child.
-
-Lookup follows the parent chain instead.
-
----
-
-# Local definition primitive
-
-Provide a runtime primitive conceptually equivalent to:
-
-```python
-define(
-    name: str,
-    value: object,
-    *,
-    constant: bool = False,
-) -> None
-```
-
-or a clearly named equivalent such as:
-
-```text
-define_local
-```
-
-A definition belongs to the current Scope only.
-
----
-
-# Duplicate local definition
-
-Defining the same name twice in the SAME Scope through the low-level definition primitive should fail with a focused Scope error.
-
-Example mechanism:
-
-```python
-scope.define("value", 1)
-scope.define("value", 2)
-```
-
-should raise something conceptually equivalent to:
-
-```text
-DuplicateBindingError
-```
-
-This is runtime infrastructure behavior.
-
-IMPORTANT:
-
-This does NOT yet mean ARS `value: expression` necessarily uses `define()` every time.
-
-TASK 031 will decide how AssignmentStatement maps onto scope primitives according to the ARS specification.
-
-Do not wire AssignmentStatement to this method in TASK 030.
-
----
-
-# Parent name does not count as local duplicate
-
-Mechanically, a child Scope may define a name that also exists in its parent:
-
-```text
-parent:
-    value
-
-child:
-    value
-```
-
-because duplicate detection is local.
-
-This provides lexical-shadowing capability.
-
-Whether every ARS construct is semantically allowed to shadow a name is a later validator/interpreter policy.
-
-TASK 030 only supplies the mechanism.
-
----
-
-# Lookup
-
-Provide:
-
-```python
-get(name)
-```
-
-or an equivalent runtime API.
-
-Lookup order:
-
-```text
-current Scope
-    ↓ if missing
-parent
-    ↓
-parent
-    ↓
-...
-```
-
-The nearest binding wins.
-
----
-
-# Undefined names
-
-If lookup reaches the root without finding a binding, raise a focused exception such as:
-
-```text
-UndefinedNameError
-```
-
-Do NOT return:
-
-```text
-None
-false
-NullLiteral
-```
-
-for a missing runtime name.
-
-Undefined name and ARS `null` are fundamentally different concepts.
-
----
-
-# Resolve binding
-
-A helper such as:
-
-```python
-resolve_binding(name) -> Binding
-```
-
-is useful.
-
-It should search through lexical parents.
-
-This allows future Interpreter logic to inspect:
-
-```text
-binding.value
-binding.constant
-```
-
-without leaking the mutable bindings dictionary.
-
----
-
-# Do not expose mutable bindings map
-
-Avoid a public API that lets callers mutate Scope by doing:
-
-```python
-scope.bindings["x"] = ...
-```
-
-If a read-only/introspection property is needed for tests, return a safe view/copy.
-
-Prefer tests through behavior:
-
-```text
-define
-get
-resolve
-rebind
-```
-
-rather than direct internal dictionary mutation.
-
----
-
-# Rebinding primitive
-
-Provide a separate primitive for modifying an EXISTING binding.
-
-Conceptually:
-
-```python
-rebind(name: str, value: object) -> None
-```
-
-It searches the lexical chain for the nearest existing binding.
-
-This is deliberately separate from:
-
-```text
-define
-```
-
-because TASK 030 must not yet decide whether AssignmentStatement means:
-
-- declaration only;
-- reassignment only;
-- define-if-missing;
-- update-nearest;
-- some combination.
-
-The runtime foundation provides mechanisms; language semantics will choose between them.
-
----
-
-# Rebind nearest binding
+TASK 031 does NOT expand the range into a list.
 
 Example:
 
-```text
-global:
-    value = 1
-
-child:
-    rebind("value", 2)
+```ars
+1..10
 ```
 
-should update the nearest resolved mutable binding.
-
-Afterward:
+evaluates to conceptually:
 
 ```text
-global.get("value") == 2
-child.get("value") == 2
+RangeValue(
+    start=1,
+    end=10,
+    step=None,
+)
 ```
 
-unless the child has its own local `value`, in which case the child's local binding is the nearest one.
+Example:
+
+```ars
+1..10 by 2
+```
+
+evaluates to:
+
+```text
+RangeValue(
+    start=1,
+    end=10,
+    step=2,
+)
+```
+
+Do not synthesize step `1` when AST step is None.
 
 ---
 
-# Rebinding undefined name
+# Program evaluation
 
-Calling:
+Implement evaluation of:
 
-```python
-scope.rebind("missing", value)
+```text
+Program
 ```
 
-when no lexical binding exists should raise:
+sequentially in source order.
+
+Conceptually:
+
+```text
+result = None
+
+for statement in program.statements:
+    result = await evaluate(statement, scope)
+
+return result
+```
+
+Empty Program returns:
+
+```text
+None
+```
+
+Program evaluation uses the supplied Scope, or Interpreter.global_scope when none is supplied.
+
+Do NOT automatically create a child Scope for Program.
+
+---
+
+# Sequential execution
+
+This source:
+
+```ars
+a: 1
+b: a + 1
+c: b + 1
+```
+
+must evaluate in source order so later statements observe earlier bindings.
+
+Do not parallelize Program statements.
+
+---
+
+# Literal evaluation
+
+Implement:
+
+```text
+NumberLiteral
+StringLiteral
+BooleanLiteral
+NullLiteral
+DurationLiteral
+PercentageLiteral
+```
+
+Mappings:
+
+```text
+NumberLiteral     → its existing int/float value
+StringLiteral     → its decoded str value
+BooleanLiteral    → bool
+NullLiteral       → None
+DurationLiteral   → DurationValue
+PercentageLiteral → PercentageValue
+```
+
+Do not reinterpret source text already decoded by Lexer/Parser.
+
+---
+
+# Identifier evaluation
+
+Implement:
+
+```text
+Identifier(name)
+    ↓
+scope.get(name)
+```
+
+Use the lexical Scope mechanism from TASK 030.
+
+Do not access internal binding dictionaries directly.
+
+Unknown identifier must propagate the focused:
 
 ```text
 UndefinedNameError
 ```
 
-Do not implicitly define it.
+or equivalent established TASK 030 exception.
 
-Again, AssignmentStatement policy is deferred.
+Do not convert undefined names to null.
 
 ---
 
-# Constant binding
+# AssignmentStatement semantics
 
-A definition may carry:
+ARS syntax:
+
+```ars
+name: expression
+```
+
+is the language's ordinary binding/assignment construct.
+
+If ARS 0.0.1 explicitly defines declaration/reassignment behavior, follow it.
+
+Otherwise TASK 031 authorizes this fallback:
+
+1. evaluate RHS;
+2. if the name already resolves in the lexical chain, rebind the nearest existing mutable binding;
+3. if the name does not resolve, define a new mutable binding in the current Scope;
+4. if the nearest existing binding is constant, propagate `ConstantReassignmentError`.
+
+Conceptually:
+
+```text
+name exists → rebind
+name absent → define current
+```
+
+Do not create a new Scope.
+
+---
+
+# Assignment return value
+
+An evaluated AssignmentStatement returns the value assigned.
+
+Example:
+
+```ars
+value: 10
+```
+
+returns runtime value:
+
+```text
+10
+```
+
+This makes sequential evaluation deterministic and useful to embedders without changing statement syntax.
+
+If the authoritative 0.0.1 spec explicitly specifies another result, follow the spec and report it.
+
+---
+
+# ConstantDeclaration semantics
+
+For:
+
+```ars
+#limit: expression
+```
+
+1. evaluate RHS;
+2. define a new local binding using:
 
 ```text
 constant=True
 ```
 
+3. return the resulting value.
+
+Use the Scope definition mechanism from TASK 030.
+
+A duplicate LOCAL declaration must therefore raise the established duplicate-binding error.
+
+Do not silently replace an existing local binding.
+
+---
+
+# Constant versus assignment
+
 Example:
-
-```python
-scope.define(
-    "timeout",
-    some_value,
-    constant=True,
-)
-```
-
-`resolve_binding("timeout").constant` must be true.
-
----
-
-# Constant rebind protection
-
-The low-level `rebind()` primitive must reject modifying a binding marked constant.
-
-Raise a focused runtime/scope error such as:
-
-```text
-ConstantReassignmentError
-```
-
-Do not silently replace the value.
-
-This gives TASK 031 a clean primitive for constant behavior.
-
----
-
-# Do not implement constant declaration AST execution yet
-
-Even though Scope supports constant metadata, TASK 030 must NOT yet evaluate:
 
 ```ars
-#timeout: 3s
+#limit: 10
+limit: 20
 ```
 
-That belongs to TASK 031.
+must fail during execution because ordinary assignment attempts to rebind an existing constant.
 
-There should be no visitor/dispatch branch for ConstantDeclaration yet that evaluates its RHS.
+Do not convert this into WARN yet.
+
+Propagate the focused constant reassignment runtime error.
 
 ---
 
-# Exception hierarchy
+# Constant references
 
-Create a small focused hierarchy.
+Given:
 
-Conceptually:
-
-```text
-ScopeError
-├── UndefinedNameError
-├── DuplicateBindingError
-└── ConstantReassignmentError
+```ars
+#limit: 10
+value: limit
 ```
 
-Exact names may follow repository conventions.
+the Identifier `limit` resolves through ordinary Scope lookup.
 
-Do not create dozens of speculative runtime exception classes.
+There is no ConstantReference runtime node.
 
 ---
 
-# Error information
+# ExpressionStatement
 
-Where practical, focused scope errors should retain the relevant name.
+Evaluate its contained expression and return that value.
 
 Example:
 
-```python
-error.name == "timeout"
+```ars
+1 + 2
 ```
 
-A useful human-readable message is appropriate.
+ExpressionStatement result:
 
-Do not attach parser Tokens to runtime scope errors.
+```text
+3
+```
+
+No side-effect validation is performed yet.
 
 ---
 
-# Interpreter foundation
+# Unary operators
 
-Use:
+Implement existing:
 
 ```text
-ars/interpreter.py
+UnaryOperator.PLUS
+UnaryOperator.MINUS
+UnaryOperator.NOT
 ```
 
-for the Interpreter unless existing structure requires another location.
+---
 
-Add or complete:
+# Numeric definition
+
+For arithmetic unary/binary operators, treat:
 
 ```text
-Interpreter
+int
+float
+```
+
+as numbers, but do NOT accidentally treat Python:
+
+```text
+bool
+```
+
+as a number merely because `bool` subclasses `int`.
+
+Use an explicit numeric check that excludes bool.
+
+---
+
+# Unary PLUS
+
+```ars
++10
+```
+
+→ `10`
+
+```ars
++3.5
+```
+
+→ `3.5`
+
+Reject unsupported operand types with a focused Interpreter evaluation/operand error.
+
+Do not let raw Python TypeError escape.
+
+---
+
+# Unary MINUS
+
+```ars
+-10
+```
+
+→ `-10`
+
+Same numeric restrictions.
+
+---
+
+# Unary NOT
+
+If the ARS 0.0.1 spec defines truthiness, follow it.
+
+Otherwise TASK 031 uses strict boolean NOT:
+
+```text
+not true  → false
+not false → true
+```
+
+Non-boolean operands raise a focused operand/type error.
+
+Do not silently adopt Python truthiness for arbitrary objects unless the ARS spec says so.
+
+---
+
+# Arithmetic binary operators
+
+Implement:
+
+```text
+ADD
+SUBTRACT
+MULTIPLY
+DIVIDE
+MODULO
+```
+
+for numeric operands.
+
+Required examples:
+
+```ars
+1 + 2       → 3
+10 - 3      → 7
+2 * 5       → 10
+10 / 2      → 5.0
+10 % 3      → 1
+```
+
+Preserve normal Python numeric int/float behavior where it matches these ARS semantics.
+
+Do not implement speculative string concatenation unless ARS 0.0.1 explicitly defines it.
+
+---
+
+# Invalid arithmetic operands
+
+Parser accepts syntax such as:
+
+```ars
+"hello" - true
+```
+
+but Interpreter must reject unsupported runtime operands with a focused ARS interpreter error.
+
+Do not leak raw:
+
+```text
+TypeError
+AttributeError
+```
+
+from Python operations.
+
+---
+
+# Division/modulo by zero
+
+Do not leak Python:
+
+```text
+ZeroDivisionError
+```
+
+directly.
+
+Translate it to a focused Interpreter evaluation error.
+
+Do NOT convert it to WARN in TASK 031.
+
+WARN value semantics come later.
+
+---
+
+# Equality
+
+Implement:
+
+```text
+EQUAL
+NOT_EQUAL
+```
+
+for evaluated runtime values.
+
+Examples:
+
+```ars
+10 = 10       → true
+10 != 20      → true
+null = null   → true
+false = false → true
+```
+
+Do not confuse equality with assignment.
+
+---
+
+# Ordering comparisons
+
+Implement:
+
+```text
+LESS
+LESS_EQUAL
+GREATER
+GREATER_EQUAL
+```
+
+according to explicit ARS 0.0.1 operand rules.
+
+If the spec does not broaden ordering beyond numbers, use numeric operands only.
+
+Do not let incompatible Python comparisons leak TypeError.
+
+Examples required for numeric values:
+
+```ars
+1 < 2
+1 <= 1
+2 > 1
+2 >= 2
+```
+
+---
+
+# `is` and `in`
+
+Read their runtime semantics in ARS 0.0.1 carefully.
+
+If the specification defines them unambiguously, implement exactly those semantics.
+
+If it does NOT define sufficient runtime semantics yet:
+
+- do not substitute Python `is`;
+- do not substitute arbitrary Python `in`;
+- raise the Interpreter's explicit unsupported-operator error for those operators;
+- report the ambiguity in completion.
+
+In particular, do NOT use Python object identity for arbitrary ARS scalar values merely because the operator is spelled `is`.
+
+---
+
+# Logical AND / OR
+
+Implement short-circuit evaluation.
+
+Do NOT eagerly evaluate both operands before dispatching BinaryExpression.
+
+---
+
+# AND
+
+If left evaluates to false:
+
+```ars
+false and missing_name
+```
+
+must return false without evaluating `missing_name`.
+
+If left is true, evaluate the right side.
+
+Follow ARS 0.0.1 truthiness rules.
+
+If unspecified, require boolean operands.
+
+---
+
+# OR
+
+If left evaluates to true:
+
+```ars
+true or missing_name
+```
+
+must return true without evaluating `missing_name`.
+
+If left is false, evaluate the right side.
+
+Again use ARS truthiness if specified, otherwise strict bool.
+
+---
+
+# Why AND/OR need special dispatch
+
+Do NOT implement AND/OR by first doing:
+
+```python
+left = await evaluate(...)
+right = await evaluate(...)
+```
+
+because that destroys short-circuit behavior.
+
+Handle them before ordinary eager binary evaluation.
+
+---
+
+# Null coalescing
+
+Implement:
+
+```ars
+left ?? right
+```
+
+with null-only lazy fallback.
+
+Algorithm:
+
+```text
+left_value = evaluate(left)
+
+if left_value is not null:
+    return left_value
+
+return evaluate(right)
+```
+
+With current null representation:
+
+```text
+null == None
+```
+
+for this check.
+
+---
+
+# `??` is NOT truthiness
+
+These must NOT fall back:
+
+```ars
+false ?? true
+0 ?? 10
+"" ?? "fallback"
+```
+
+Only ARS null triggers RHS evaluation.
+
+---
+
+# Null-coalescing short circuit
+
+Example:
+
+```ars
+10 ?? missing_name
+```
+
+must return 10 without evaluating `missing_name`.
+
+But:
+
+```ars
+null ?? missing_name
+```
+
+must evaluate RHS and therefore raise UndefinedNameError.
+
+This should be explicitly tested.
+
+---
+
+# RangeExpression evaluation
+
+Evaluate:
+
+```text
+start
+end
+optional step
+```
+
+sequentially and create `RangeValue`.
+
+Example:
+
+```ars
+1 + 1..10 by 2
+```
+
+produces a RangeValue containing evaluated runtime values.
+
+Do not iterate it.
+
+Do not validate zero step yet unless ARS 0.0.1 explicitly requires validation at construction time.
+
+Do not convert to Python range/list.
+
+---
+
+# Range inclusivity
+
+RangeValue represents an inclusive ARS range by type semantics.
+
+Do not add Python half-open behavior.
+
+Actual iteration/membership behavior may be implemented in a later runtime task.
+
+---
+
+# Calls remain unsupported
+
+This must still raise UnsupportedNodeError:
+
+```ars
+print("hello")
+```
+
+because CallExpression execution belongs to TASK 032.
+
+Do not add built-ins yet.
+
+---
+
+# Member access remains unsupported
+
+This remains unevaluated:
+
+```ars
+response.code
+```
+
+Do not use Python `getattr()` yet.
+
+ARS runtime/member resolution will be designed separately.
+
+---
+
+# IF remains unsupported
+
+Even though IfStatement parses, calling Interpreter on it in TASK 031 must still raise UnsupportedNodeError.
+
+TASK 033 owns conditional execution.
+
+---
+
+# Block remains unsupported directly
+
+Do not implement standalone Block evaluation in TASK 031 merely for IF.
+
+TASK 033 will decide block execution/scope behavior together with conditionals.
+
+---
+
+# Program containing unsupported statement
+
+If Program reaches an unsupported node such as CallExpression wrapped in ExpressionStatement, evaluation fails at that point.
+
+Do not skip unsupported statements.
+
+Do not continue after failure.
+
+---
+
+# Errors
+
+Keep the error hierarchy small.
+
+Existing:
+
+```text
 InterpreterError
 UnsupportedNodeError
 ```
 
-or similarly focused names.
-
----
-
-# Interpreter global scope
-
-Each Interpreter gets a root Scope.
-
-Conceptually:
-
-```python
-interpreter = Interpreter()
-interpreter.global_scope
-```
-
-must exist.
-
-Two default Interpreter instances must NOT share a global Scope.
-
-Bad:
-
-```python
-DEFAULT_SCOPE = Scope()
-def __init__(self, scope=DEFAULT_SCOPE):
-```
-
-Good:
-
-create a fresh Scope when no scope is supplied.
-
----
-
-# Scope injection
-
-Allow an existing root Scope to be supplied if this can be done cleanly:
-
-```python
-scope = Scope()
-interpreter = Interpreter(global_scope=scope)
-```
-
-Then:
+may be extended with focused types conceptually like:
 
 ```text
-interpreter.global_scope is scope
+EvaluationError
+├── InvalidOperandError
+├── DivisionByZeroError
+└── UnsupportedOperatorError
 ```
 
-This makes focused runtime testing and future embedding easier.
+Exact naming may follow project conventions.
 
-Do not copy the injected Scope.
+Do not build a large speculative error framework.
 
 ---
 
-# Main evaluate API
+# Python exception boundary
 
-Implement:
+For operations implemented in this task, avoid leaking incidental Python exceptions.
+
+Translate expected language-operation failures into focused Interpreter errors.
+
+Do NOT catch:
 
 ```python
-async def evaluate(
-    self,
-    node: Node,
-    scope: Scope | None = None,
-) -> object:
+except Exception:
 ```
 
-or equivalent.
+around the entire evaluator.
 
-If `scope` is omitted:
-
-```text
-use interpreter.global_scope
-```
-
-If a Scope is supplied:
-
-```text
-use that Scope for this evaluation call
-```
-
-Do not mutate `self.global_scope` merely because one call uses an explicit child Scope.
+Unexpected implementation bugs should still be visible during development.
 
 ---
 
-# TASK 030 does not evaluate production nodes
+# WARN boundary
 
-This milestone deliberately does NOT yet implement actual semantics for:
+Do NOT turn:
+
+```text
+UndefinedNameError
+ConstantReassignmentError
+InvalidOperandError
+DivisionByZeroError
+```
+
+into ARS WARN values yet.
+
+WARN semantics remain a later explicit milestone.
+
+---
+
+# Evaluation dispatch
+
+Extend TASK 030's explicit, readable dispatch.
+
+Supported production nodes after TASK 031:
 
 ```text
 Program
+
 NumberLiteral
 StringLiteral
 BooleanLiteral
 NullLiteral
+DurationLiteral
+PercentageLiteral
 Identifier
+
 UnaryExpression
 BinaryExpression
+NullCoalesceExpression
+RangeExpression
+
 AssignmentStatement
 ConstantDeclaration
 ExpressionStatement
-IfStatement
+```
+
+Unsupported:
+
+```text
+MemberExpression
 CallExpression
-RangeExpression
-NullCoalesceExpression
+Block
+IfStatement
 ```
 
-Attempting to evaluate one of these before its semantics exists should fail explicitly.
+plus all future nodes.
+
+Do not introduce reflection-heavy visitor infrastructure.
 
 ---
 
-# UnsupportedNodeError
+# Evaluation scope propagation
 
-The default evaluator path should raise something like:
+Every recursive child evaluation must use the active Scope.
 
-```text
-UnsupportedNodeError
-```
-
-containing the unsupported node type.
-
-Do NOT return `None` silently for an unknown node.
-
-Silent fallback would make missing interpreter cases extremely difficult to diagnose.
-
----
-
-# Future dispatch design
-
-Keep dispatch simple and extensible.
-
-An explicit `isinstance`-based dispatcher is acceptable.
-
-A small private dispatch method is acceptable.
-
-Do NOT introduce a huge visitor framework, metaclass registry, reflection-heavy decorator system, or generated dispatch architecture.
-
-The project explicitly favors incremental implementation.
-
----
-
-# AST remains passive
-
-Do NOT add:
-
-```python
-node.evaluate(...)
-node.execute(...)
-```
-
-to production AST nodes.
-
-Evaluation belongs to:
-
-```text
-Interpreter
-```
-
-not AST.
-
-The AST must remain passive syntax data.
-
----
-
-# No Parser dependency
-
-Interpreter must not run Parser itself.
-
-Do NOT add:
-
-```python
-Interpreter.run_source(source)
-```
-
-in TASK 030.
-
-It consumes already constructed AST nodes.
-
-Future convenience APIs may compose Lexer/Parser/Interpreter elsewhere.
-
----
-
-# No Lexer dependency
-
-Likewise Interpreter should not import Lexer merely to execute nodes.
-
-Keep layers separate.
-
----
-
-# No Python AST
-
-Do not convert ARS AST into:
-
-```python
-ast.AST
-```
-
-for execution.
-
-The Interpreter evaluates ARS-owned AST directly.
-
----
-
-# No execution shortcuts
-
-Forbidden approaches include:
-
-```python
-eval(source)
-exec(source)
-compile(source, ...)
-```
-
-or generating Python source from ARS AST.
-
-No transpilation-to-Python shortcut.
-
----
-
-# No Program execution yet
-
-Even though Program AST exists, TASK 030 does not yet loop through its statements.
-
-That begins in TASK 031 when actual core evaluation semantics are introduced.
-
-Calling:
-
-```python
-await interpreter.evaluate(program)
-```
-
-may currently raise UnsupportedNodeError.
-
-That is intentional.
-
----
-
-# No literal evaluation yet
-
-Do NOT yet map:
-
-```text
-NumberLiteral → int/float
-StringLiteral → str
-BooleanLiteral → bool
-NullLiteral → None
-```
-
-TASK 031 owns this semantic layer.
-
-TASK 030 only creates the infrastructure required to do it cleanly.
-
----
-
-# No Identifier resolution through Interpreter yet
-
-Scope.get exists, but Interpreter must NOT yet implement:
-
-```text
-Identifier → scope.get(...)
-```
-
-That belongs to TASK 031 with the other core expression semantics.
-
-Tests of Scope lookup should test Scope directly.
-
----
-
-# No assignment execution yet
-
-Do not implement:
-
-```text
-AssignmentStatement → Scope.define/rebind
-```
-
-in this milestone.
-
-This is especially important because the exact declaration/reassignment policy needs to be taken from the authoritative ARS 0.0.1 specification during TASK 031.
-
----
-
-# No constant declaration execution yet
-
-Do not evaluate ConstantDeclaration.
-
-Scope only gains the mechanism:
-
-```text
-constant metadata
-constant rebind rejection
-```
-
----
-
-# No child scopes automatically created yet
-
-TASK 030 provides:
-
-```text
-Scope.child()
-```
-
-but Interpreter does not yet decide:
-
-```text
-Program → child scope?
-Block → child scope?
-If branch → child scope?
-Function → child scope?
-```
-
-Do not attach scope creation to Block evaluation because Block is not evaluated yet.
-
----
-
-# Scope semantics versus language semantics
-
-Keep this distinction explicit:
-
-```text
-Scope mechanism:
-    define local binding
-    resolve lexical binding
-    rebind existing mutable binding
-    reject constant rebind
-
-Language policy:
-    what `name: expr` means
-    when new scopes are created
-    whether shadowing is allowed
-    constant declaration visibility
-```
-
-TASK 030 implements the first category only.
-
-TASK 031 and later tasks implement the second category according to the specification.
-
----
-
-# No concurrency yet
-
-Although evaluate is async, do NOT introduce:
-
-```text
-asyncio.gather
-TaskGroup
-semaphores
-concurrency limits
-```
-
-during TASK 030.
-
-Early execution semantics remain sequential.
-
-Concurrency belongs to later language/runtime milestones.
-
----
-
-# No WARN yet
-
-Do NOT create the full ARS WARN model in this task.
-
-WARN remains a later runtime milestone.
-
-Do not turn ScopeError or InterpreterError into WARN values yet.
-
-These are implementation/runtime failures for the current foundation.
-
----
-
-# No Python exceptions as ARS values
-
-Likewise do not catch every Python exception and convert it to some provisional ARS value.
-
-That policy belongs to the WARN/resilience milestone.
-
----
-
-# Runtime package exports
-
-If the project uses:
-
-```text
-ars/runtime/__init__.py
-```
-
-for public runtime infrastructure exports, expose only the focused types needed here.
+Do not accidentally fall back to global_scope midway through a nested evaluation.
 
 For example:
 
 ```text
-Binding
-Scope
-ScopeError
-...
+evaluate AssignmentStatement in supplied child scope
+    ↓
+evaluate RHS in same supplied child scope
 ```
-
-Do not create a huge public runtime facade prematurely.
 
 ---
 
@@ -1112,391 +1023,350 @@ Do not create a huge public runtime facade prematurely.
 Add focused tests, preferably:
 
 ```text
-tests/runtime/test_scope.py
-tests/interpreter/test_interpreter_foundation.py
+tests/runtime/test_values.py
+tests/interpreter/test_core_evaluation.py
 ```
 
-Follow existing test folder conventions if they differ.
-
-Do not delete parser tests.
+Keep TASK 030 tests.
 
 ---
 
-# Scope test — fresh scope
+# Required literal tests
 
 Verify:
 
-```python
-scope = Scope()
-```
-
-has:
-
 ```text
-parent is None
+10
+3.5
+"hello"
+true
+false
+null
+3s
+92.5%
 ```
 
-and no bindings.
+evaluate into their intended runtime representations.
 
 ---
 
-# Scope test — define and get
+# Identifier tests
 
-Mechanically:
-
-```python
-scope.define("value", 10)
-```
-
-then:
-
-```python
-scope.get("value") == 10
-```
+- local lookup;
+- parent lookup through an explicitly supplied child Scope;
+- undefined identifier error.
 
 ---
 
-# Scope test — exact names
+# Assignment tests
 
-Names remain case-sensitive:
+Test:
 
-```text
-value
-Value
-VALUE
+```ars
+value: 10
 ```
 
-can be separate runtime names mechanically.
+creates a mutable binding when absent.
 
-Do not normalize case.
+Then:
+
+```ars
+value: 20
+```
+
+rebinds according to the selected ARS/fallback semantics.
+
+Verify final lookup.
 
 ---
 
-# Scope test — local duplicate
+# Constant tests
 
-```python
-scope.define("value", 1)
-scope.define("value", 2)
+```ars
+#limit: 10
 ```
 
-must raise DuplicateBindingError or equivalent.
-
----
-
-# Scope test — child
+creates a constant binding.
 
 Verify:
 
-```python
-child = parent.child()
+```text
+value == 10
+constant == true
 ```
 
-uses:
+through Scope APIs.
+
+Then:
+
+```ars
+limit: 20
+```
+
+must fail constant rebind.
+
+Duplicate local:
+
+```ars
+#limit: 10
+#limit: 20
+```
+
+must fail according to Scope duplicate-definition behavior.
+
+---
+
+# Program sequential test
+
+Use real Lexer + Parser:
+
+```ars
+a: 1
+b: a + 1
+c: b + 1
+```
+
+After evaluation:
 
 ```text
-child.parent is parent
+a == 1
+b == 2
+c == 3
 ```
 
 ---
 
-# Scope test — parent lookup
+# Arithmetic tests
+
+Cover:
 
 ```text
-parent defines "value"
-child.get("value")
++ - * / %
 ```
 
-must resolve the parent's binding.
+and mixed precedence through a parsed source expression:
+
+```ars
+result: 1 + 2 * 3
+```
+
+→ `7`
 
 ---
 
-# Scope test — nearest wins
+# Unary tests
+
+Cover:
+
+```ars
+-10
++10
+not true
+not false
+```
+
+and invalid operands.
+
+---
+
+# Comparison tests
+
+Cover numeric:
+
+```text
+=
+!=
+<
+<=
+>
+>=
+```
+
+including arithmetic operands.
+
+---
+
+# Logical short-circuit tests
+
+Critical:
+
+```ars
+false and missing_name
+```
+
+must not resolve missing_name.
+
+```ars
+true or missing_name
+```
+
+must not resolve missing_name.
+
+Also test the paths where RHS is required.
+
+---
+
+# Null coalescing tests
+
+Critical:
+
+```ars
+false ?? true
+```
+
+returns false.
+
+```ars
+0 ?? 10
+```
+
+returns 0.
+
+```ars
+null ?? 10
+```
+
+returns 10.
+
+```ars
+10 ?? missing_name
+```
+
+returns 10 without undefined-name error.
+
+```ars
+null ?? missing_name
+```
+
+raises UndefinedNameError.
+
+---
+
+# Range tests
+
+Verify:
+
+```ars
+1..10
+```
+
+returns RangeValue with:
+
+```text
+start=1
+end=10
+step=None
+```
+
+and:
+
+```ars
+1..10 by 2
+```
+
+has step 2.
+
+No list expansion.
+
+---
+
+# Duration/percentage tests
+
+Verify they are NOT plain strings.
+
+Verify exact lexical payload is retained.
+
+---
+
+# ExpressionStatement result
 
 Example:
 
+```ars
+1 + 2
+```
+
+evaluates to `3`.
+
+---
+
+# Program result
+
+Empty Program returns None.
+
+For non-empty Program, verify the selected sequential-result behavior from this task/spec.
+
+---
+
+# Unsupported node regression
+
+These must still fail explicitly:
+
+```ars
+print("hello")
+```
+
+and:
+
+```ars
+if true:
+    value: 1
+```
+
+with UnsupportedNodeError at the appropriate unimplemented AST node.
+
+Do not accidentally implement TASK 032/033.
+
+---
+
+# Full source integration
+
+Use:
+
+```ars
+#limit: 10
+
+value: 5
+result: value * 2
+healthy: result = limit
+selected: null ?? 42
+ports: 1..10 by 2
+
+result = limit
+```
+
+Run:
+
 ```text
-root:
-    value = 1
-
-child:
-    value = 2
-
-grandchild:
-    lookup value
+Lexer
+ ↓
+Parser.parse_program()
+ ↓
+Interpreter.evaluate(program)
 ```
-
-must resolve:
-
-```text
-2
-```
-
-from child.
-
----
-
-# Scope test — undefined name
-
-Lookup of an unknown name must raise focused UndefinedNameError.
-
-Do not return None.
-
----
-
-# Scope test — constant metadata
-
-Define:
-
-```python
-scope.define("limit", 10, constant=True)
-```
-
-and verify the resolved Binding is marked constant.
-
----
-
-# Scope test — rebind mutable
-
-```python
-scope.define("value", 1)
-scope.rebind("value", 2)
-```
-
-must make lookup return 2.
-
----
-
-# Scope test — rebind parent
-
-```text
-parent defines mutable "value"
-child.rebind("value", 2)
-```
-
-must update the nearest parent binding.
-
----
-
-# Scope test — nearest rebind
-
-If both child and parent define `value`, a grandchild rebind should modify the nearest lexical binding only.
-
----
-
-# Scope test — constant rebind
-
-```python
-scope.define("limit", 10, constant=True)
-scope.rebind("limit", 20)
-```
-
-must raise ConstantReassignmentError or equivalent.
-
-Original value remains intact.
-
----
-
-# Scope test — parent constant rebind
-
-A child attempting to rebind a constant inherited from its parent must also fail.
-
----
-
-# Scope test — undefined rebind
-
-Rebinding an unresolved name must raise UndefinedNameError.
-
-Do not implicitly define.
-
----
-
-# Scope test — local shadowing mechanism
-
-Mechanically:
-
-```python
-parent.define("value", 1)
-child.define("value", 2)
-```
-
-must be possible because the duplicate check is local.
 
 Verify:
 
 ```text
-parent.get("value") == 1
-child.get("value") == 2
+limit    == 10 and constant
+value    == 5
+result   == 10
+healthy  == true
+selected == 42
+ports    == RangeValue(1, 10, 2)
 ```
 
-Do NOT claim this test defines the final ARS validator policy on shadowing.
-
-It tests the lexical-scope mechanism only.
+and final equality expression evaluates true.
 
 ---
 
-# Scope test — independent instances
+# No parser changes unless absolutely required
 
-Bindings in:
+TASK 031 is an Interpreter/runtime task.
 
-```python
-Scope()
-```
+Do not refactor parser grammar.
 
-must not leak into another:
-
-```python
-Scope()
-```
-
----
-
-# Binding test — value object
-
-Verify Binding:
-
-```text
-value
-constant
-```
-
-fields and existing immutability convention.
-
----
-
-# Interpreter test — fresh global scope
-
-```python
-interpreter = Interpreter()
-```
-
-must have a root Scope.
-
----
-
-# Interpreter test — isolated globals
-
-Create:
-
-```python
-first = Interpreter()
-second = Interpreter()
-```
-
-Their global scopes must be different objects.
-
-Bindings added to one do not appear in the other.
-
----
-
-# Interpreter test — injected global scope
-
-If constructor injection is implemented:
-
-```python
-scope = Scope()
-interpreter = Interpreter(global_scope=scope)
-```
-
-verify identity.
-
----
-
-# Interpreter test — evaluate is asynchronous
-
-Test through normal pytest async support:
-
-```python
-await interpreter.evaluate(node)
-```
-
-Do not test implementation details such as private coroutine flags if awaiting behavior is enough.
-
----
-
-# Interpreter test — unsupported node
-
-Construct an existing AST node whose semantics is deliberately not implemented yet, for example:
-
-```text
-NumberLiteral
-```
-
-and verify:
-
-```python
-await interpreter.evaluate(node)
-```
-
-raises:
-
-```text
-UnsupportedNodeError
-```
-
-or equivalent.
-
-This explicitly proves TASK 030 did not accidentally implement TASK 031.
-
----
-
-# Interpreter test — unsupported error identifies node type
-
-The error should expose or clearly mention the unsupported production AST class, such as:
-
-```text
-NumberLiteral
-```
-
-No raw KeyError/AttributeError should leak.
-
----
-
-# Interpreter test — explicit scope accepted
-
-Create a child Scope and call:
-
-```python
-await interpreter.evaluate(node, scope=child)
-```
-
-It should still reach the unsupported-node path cleanly without replacing the Interpreter's global Scope.
-
----
-
-# Parser/interpreter separation test
-
-Do NOT add tests requiring Interpreter to accept source strings.
-
-Interpreter input is AST.
-
----
-
-# No eval/exec regression
-
-A static/simple source inspection test is optional if the repository already uses this style.
-
-Do not create brittle tests merely to grep Python source.
-
-Architecture review plus focused behavior is sufficient.
-
----
-
-# Existing regression
-
-Run all existing:
-
-```text
-lexer
-AST
-parser
-Program
-Block
-IF
-```
-
-tests.
-
-TASK 030 must not modify parser semantics.
+Existing parser suite must remain green.
 
 ---
 
@@ -1508,7 +1378,7 @@ Run:
 python -m pytest
 ```
 
-All tests must remain green.
+All tests must pass.
 
 ---
 
@@ -1516,32 +1386,25 @@ All tests must remain green.
 
 Do NOT implement:
 
-- Program execution;
-- Block execution;
-- If execution;
-- literal evaluation;
-- Identifier evaluation;
-- unary evaluation;
-- arithmetic evaluation;
-- comparison evaluation;
-- logical evaluation;
-- range evaluation;
-- null coalescing evaluation;
-- AssignmentStatement execution;
-- ConstantDeclaration execution;
-- ExpressionStatement execution;
 - CallExpression execution;
-- built-in print;
+- built-ins;
+- print;
+- MemberExpression evaluation;
+- Python getattr bridging;
+- Block execution;
+- IfStatement execution;
 - function declarations;
 - return;
 - for;
 - loop;
+- break;
+- continue;
 - collect;
 - except;
 - WARN;
-- runtime networking;
-- files;
-- subprocess;
+- network calls;
+- file I/O;
+- subprocesses;
 - HTTP;
 - concurrency.
 
@@ -1553,30 +1416,29 @@ Do not implement the next milestone.
 
 The task is complete when:
 
-1. Scope exists.
-2. Scope supports an optional lexical parent.
-3. Scope supports local definitions.
-4. Scope supports lexical lookup.
-5. nearest binding wins.
-6. undefined lookup raises focused error.
-7. duplicate local definition raises focused error.
-8. bindings retain constant metadata.
-9. mutable existing bindings can be rebound mechanically.
-10. constant rebinding is rejected.
-11. undefined rebinding is rejected.
-12. child Scope creation works.
-13. Scope instances are isolated.
-14. Interpreter exists.
-15. Interpreter owns a fresh global Scope by default.
-16. Interpreter can accept an injected global Scope if implemented.
-17. `Interpreter.evaluate(...)` is async.
-18. unsupported production AST nodes fail explicitly.
-19. AST remains passive.
-20. Interpreter does not parse source.
-21. no Python eval/exec/compile execution shortcut exists.
-22. no expression/statement semantics from TASK 031 were implemented.
-23. full project test suite passes.
-24. no next milestone was implemented.
+1. Program executes sequentially.
+2. all scalar literal types have runtime values.
+3. Identifier resolves through Scope.
+4. assignments create/rebind according to the specified policy.
+5. constants are defined with constant metadata.
+6. constant reassignment fails.
+7. ExpressionStatement evaluates its expression.
+8. unary numeric and NOT semantics work.
+9. arithmetic operators work for supported numeric values.
+10. numeric comparisons/equality work.
+11. AND/OR short-circuit.
+12. `??` is null-only and short-circuiting.
+13. RangeExpression creates ARS RangeValue without expansion.
+14. Duration/Percentage stay distinct from strings.
+15. expected operand/runtime failures use focused Interpreter errors.
+16. no WARN conversion exists.
+17. CallExpression remains unsupported.
+18. MemberExpression remains unsupported.
+19. IfStatement/Block execution remain unsupported.
+20. evaluation remains async and sequential.
+21. no eval/exec/compile/transpilation exists.
+22. full test suite passes.
+23. no next milestone was implemented.
 
 ---
 
@@ -1586,7 +1448,7 @@ Report:
 
 ## Implemented
 
-Exact Scope / Binding / Interpreter foundation.
+Exact evaluation semantics added.
 
 ## Files changed
 
@@ -1596,54 +1458,47 @@ Exact files changed.
 
 Exact command and result.
 
-## Scope model
+## Runtime values
 
-Describe:
+Describe scalar, DurationValue, PercentageValue and RangeValue representations.
 
-```text
-Scope
-├── local bindings
-└── parent
-```
+## Assignment semantics
 
-and nearest lexical lookup.
+State exactly how `name: value` behaves when:
 
-## Binding model
+- name is absent;
+- mutable name already exists;
+- constant name already exists;
+- parent binding exists.
 
-Confirm constant metadata exists but AST constant declaration execution is not implemented yet.
+## Constants
 
-## Interpreter API
+Confirm ConstantDeclaration uses Scope constant metadata.
 
-Confirm the public evaluation path is async from day one.
+## Short circuiting
 
-## Unsupported semantics
+Confirm AND / OR / `??` lazy behavior.
 
-Confirm NumberLiteral/Program/etc. still raise UnsupportedNodeError because evaluation begins in TASK 031.
+## Errors
 
-## Architecture
+List focused evaluation errors added and confirm expected Python operation exceptions do not leak.
 
-Confirm no:
+## Unsupported nodes
 
-```text
-eval
-exec
-compile
-Python AST transpilation
-AST execute/evaluate methods
-```
-
-were introduced.
+Confirm CallExpression, MemberExpression, IfStatement and Block remain unsupported.
 
 ## Ambiguities
 
-Report any ARS 0.0.1 ambiguity involving:
+Report what ARS 0.0.1 says or does not say about:
 
-- assignment declaration vs reassignment semantics;
-- lexical shadowing;
-- which constructs create scopes;
-- constant scope/redeclaration behavior.
+- truthiness;
+- `is`;
+- `in`;
+- ordering non-numeric values;
+- assignment scope/rebinding;
+- Program result value.
 
-Do not invent language policy in the Scope mechanism.
+Do not invent missing semantics beyond the explicit fallback rules in this task.
 
 ## Current pipeline
 
@@ -1651,21 +1506,24 @@ Do not invent language policy in the Scope mechanism.
 SOURCE → LEXER → TOKENS ✅
 PARSER → AST ✅
 
-INTERPRETER FOUNDATION
-├── async evaluator ✅
-├── lexical Scope ✅
-├── Binding ✅
-├── constant metadata ✅
-└── actual AST evaluation ❌
-
-CORE EVALUATION ❌
-CALLS / PRINT ❌
-IF EXECUTION ❌
-WARN ❌
+INTERPRETER
+├── Scope / bindings ✅
+├── Program ✅
+├── literals / identifiers ✅
+├── unary / arithmetic ✅
+├── comparisons ✅
+├── logical short circuit ✅
+├── ?? ✅
+├── ranges as values ✅
+├── assignments ✅
+├── constants ✅
+├── calls ❌
+├── member runtime ❌
+└── if execution ❌
 ```
 
 ## Next milestone
 
-`Interpreter: core expression, assignment, constant and Program evaluation`
+`Interpreter: CallExpression and built-in print`
 
 Do not implement it.

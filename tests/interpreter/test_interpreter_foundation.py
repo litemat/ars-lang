@@ -2,13 +2,25 @@ import asyncio
 
 import pytest
 
-from ars.ast import Node, NumberLiteral, Program
+from ars.ast import (
+    Block,
+    CallExpression,
+    Identifier,
+    IfStatement,
+    MemberExpression,
+    Node,
+)
 from ars.interpreter import Interpreter, InterpreterError, UnsupportedNodeError
 from ars.runtime.scope import Scope, UndefinedNameError
 
 
-def number() -> NumberLiteral:
-    return NumberLiteral(line=1, column=1, value=10)
+def unsupported_call() -> CallExpression:
+    return CallExpression(
+        line=1,
+        column=1,
+        callee=Identifier(line=1, column=1, name="print"),
+        arguments=(),
+    )
 
 
 def test_interpreter_has_fresh_root_global_scope() -> None:
@@ -39,7 +51,7 @@ def test_interpreter_uses_injected_global_scope_by_identity() -> None:
 def test_evaluate_is_awaitable_and_rejects_unsupported_node() -> None:
     async def evaluate() -> None:
         with pytest.raises(UnsupportedNodeError):
-            await Interpreter().evaluate(number())
+            await Interpreter().evaluate(unsupported_call())
 
     asyncio.run(evaluate())
 
@@ -47,8 +59,20 @@ def test_evaluate_is_awaitable_and_rejects_unsupported_node() -> None:
 @pytest.mark.parametrize(
     "node",
     [
-        NumberLiteral(line=2, column=3, value=10),
-        Program(line=1, column=1, statements=()),
+        unsupported_call(),
+        MemberExpression(
+            line=1,
+            column=1,
+            object=Identifier(line=1, column=1, name="response"),
+            member="code",
+        ),
+        Block(line=1, column=1, statements=()),
+        IfStatement(
+            line=1,
+            column=1,
+            condition=Identifier(line=1, column=4, name="ready"),
+            then_block=Block(line=2, column=1, statements=()),
+        ),
     ],
 )
 def test_production_ast_semantics_remain_unsupported(node: Node) -> None:
@@ -62,14 +86,14 @@ def test_production_ast_semantics_remain_unsupported(node: Node) -> None:
 def test_unsupported_error_identifies_ast_class() -> None:
     async def evaluate() -> UnsupportedNodeError:
         with pytest.raises(UnsupportedNodeError) as raised:
-            await Interpreter().evaluate(number())
+            await Interpreter().evaluate(unsupported_call())
         return raised.value
 
     error = asyncio.run(evaluate())
 
     assert isinstance(error, InterpreterError)
-    assert error.node_type is NumberLiteral
-    assert "NumberLiteral" in str(error)
+    assert error.node_type is CallExpression
+    assert "CallExpression" in str(error)
 
 
 def test_explicit_scope_does_not_replace_global_scope() -> None:
@@ -79,7 +103,7 @@ def test_explicit_scope_does_not_replace_global_scope() -> None:
 
     async def evaluate() -> None:
         with pytest.raises(UnsupportedNodeError):
-            await interpreter.evaluate(number(), scope=child)
+            await interpreter.evaluate(unsupported_call(), scope=child)
 
     asyncio.run(evaluate())
 
