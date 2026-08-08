@@ -1,0 +1,13 @@
+-- ARS first executable vertical
+
+#target: 20
+
+value: 10
+result: value * 2
+
+print("result:", result)
+
+if result = target:
+    print("ARS works:", result)
+else:
+    print("unexpected result:", result)

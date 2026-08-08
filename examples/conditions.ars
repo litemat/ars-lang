@@ -1,0 +1,11 @@
+#healthy: 200
+#critical: 500
+
+code: 503
+
+if code = healthy:
+    print("healthy:", code)
+elif code >= critical:
+    print("critical:", code)
+else:
+    print("unknown:", code)
