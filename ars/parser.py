@@ -11,9 +11,11 @@ from ars.ast import (
     CallExpression,
     ConstantDeclaration,
     DurationLiteral,
+    ElifClause,
     Expression,
     ExpressionStatement,
     Identifier,
+    IfStatement,
     MemberExpression,
     NullCoalesceExpression,
     NullLiteral,
@@ -201,6 +203,9 @@ class Parser:
     def parse_statement(self) -> Statement:
         """Parse one statement and leave its structural boundary current."""
 
+        if self.check(TokenType.IF):
+            return self._parse_if_statement()
+
         if self.check(TokenType.CONSTANT_IDENT):
             name = self.advance()
             self.expect(TokenType.COLON)
@@ -240,6 +245,41 @@ class Parser:
                 "Expected NEWLINE, DEDENT, or EOF after statement",
             )
         return statement
+
+    def _parse_if_statement(self) -> IfStatement:
+        if_token = self.expect(TokenType.IF)
+        condition = self.parse_expression()
+        self.expect(TokenType.COLON)
+        then_block = self.parse_block()
+
+        elif_clauses: list[ElifClause] = []
+        while self.check(TokenType.ELIF):
+            elif_token = self.advance()
+            elif_condition = self.parse_expression()
+            self.expect(TokenType.COLON)
+            body = self.parse_block()
+            elif_clauses.append(
+                ElifClause(
+                    line=elif_token.line,
+                    column=elif_token.column,
+                    condition=elif_condition,
+                    body=body,
+                )
+            )
+
+        else_block = None
+        if self.match(TokenType.ELSE):
+            self.expect(TokenType.COLON)
+            else_block = self.parse_block()
+
+        return IfStatement(
+            line=if_token.line,
+            column=if_token.column,
+            condition=condition,
+            then_block=then_block,
+            elif_clauses=tuple(elif_clauses),
+            else_block=else_block,
+        )
 
     def _skip_newlines(self) -> None:
         while self.match(TokenType.NEWLINE):

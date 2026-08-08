@@ -311,14 +311,3 @@ def test_dedent_after_top_level_statement_remains_invalid() -> None:
     assert error.value.expected == "expression"
     assert error.value.actual is TokenType.DEDENT
     assert parser.current() is dedent
-
-
-def test_if_block_remains_unsupported() -> None:
-    parser = parser_for('if ready:\n    print("yes")')
-
-    with pytest.raises(ParserError) as error:
-        parser.parse_program()
-
-    assert error.value.expected == "expression"
-    assert error.value.actual is TokenType.IF
-    assert (error.value.line, error.value.column) == (1, 1)

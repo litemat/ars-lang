@@ -131,6 +131,24 @@ class Block(Node):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ElifClause(Node):
+    """A conditional branch structurally owned by an IfStatement."""
+
+    condition: Expression
+    body: Block
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class IfStatement(Statement):
+    """An ARS conditional statement with ordered optional branches."""
+
+    condition: Expression
+    then_block: Block
+    elif_clauses: tuple[ElifClause, ...] = ()
+    else_block: Block | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Program(Node):
     """Root AST node containing top-level statements in source order."""
 

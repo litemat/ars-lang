@@ -384,7 +384,7 @@ def test_statement_boundary_tokens_are_not_statements(
     assert parser.current() is token
 
 
-@pytest.mark.parametrize("source", ["if", "func", "return"])
+@pytest.mark.parametrize("source", ["func", "return"])
 def test_future_keyword_statements_remain_unsupported(source: str) -> None:
     parser = parser_for(source)
     initial = parser.current()
